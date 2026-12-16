@@ -1,146 +1,75 @@
-# PPE Monitoring System
+# AI-Based PPE Compliance Detector and Monitoring System
 
-## Overview
-
-PPE Monitoring System is a computer vision–based safety solution designed to monitor Personal Protective Equipment (PPE) compliance in industrial environments. The system analyzes video streams from CCTV cameras, webcams, or recorded footage and detects whether workers are wearing required safety equipment such as helmets, safety vests, goggles, and gloves.
-
-The objective of this project is to improve workplace safety by automatically identifying PPE violations in real time and generating actionable insights for supervisors and safety teams.
-
----
-
-## Problem Statement
-
-In industrial environments, ensuring that workers consistently wear required PPE is critical for maintaining safety standards. Manual monitoring is time-consuming, prone to human error, and difficult to scale across large facilities.
-
-This project aims to develop an AI-powered monitoring system capable of:
-
-* Detecting workers in video streams
-* Identifying PPE compliance
-* Flagging safety violations
-* Generating reports and analytics
-* Supporting real-time safety monitoring
-
----
+An end-to-end computer vision and web monitoring system that detects workers and Personal Protective Equipment (PPE) from CCTV/webcam streams, uploaded videos, or images, confirms compliance violations across multiple frames, logs evidence to SQLite, and provides a Flask + Chart.js dashboard with CSV/Excel reporting.
 
 ## Key Features
 
-* Real-time PPE detection from video streams
-* Helmet detection
-* Safety vest detection
-* Safety goggles detection
-* Worker tracking across frames
-* Violation logging and reporting
-* Dashboard-ready analytics
-* Scalable architecture for industrial deployment
-
----
-
-## Technology Stack
-
-### Artificial Intelligence & Machine Learning
-
-* Python
-* PyTorch
-* OpenCV
-* YOLOv8
-* DeepSORT (for worker tracking)
-
-### Development Tools
-
-* Visual Studio Code
-* Git & GitHub
-* Jupyter Notebook
-
-### Data Sources
-
-* PPE Detection Datasets
-* Industrial Safety Datasets
-* Custom video footage
-
----
+- **Real-Time & Recorded Video Analysis**: Supports webcam, RTSP/HTTP IP camera streams, and uploaded video/image files via OpenCV.
+- **YOLOv8 Worker & PPE Detection**: Supports custom-trained PPE weights (`weights/ppe_yolov8n.pt`) with automatic fallback to `yolov8n.pt` + HSV helmet/vest heuristic for immediate prototyping.
+- **Configurable Compliance Rules**: Evaluates detected workers against `required_ppe` (e.g., `helmet`, `vest`, `goggles`, `gloves`, `mask`) in `configs/config.yaml`.
+- **Multi-Frame Confirmation & Cooldown**: Tracks workers across frames (`WorkerTracker`), confirms violations over consecutive frames (`confirmation_frames`), and suppresses duplicate alerts per `(worker_id, violation_type)` using `cooldown_seconds`.
+- **SQLite Violation Logging**: Stores timestamp, violation type, confidence score, camera ID, zone, anonymous worker ID, review status, and saved evidence frame.
+- **Web Dashboard & Reporting**: Responsive Flask UI with Home KPIs, Upload & Live Stream, Detection Results, filterable Violation History with evidence lightbox, Reports & Analytics (Chart.js + CSV/Excel export), About, and Contact pages.
 
 ## Project Structure
 
 ```text
 ppe-monitoring-system/
-
-├── datasets/
-├── notebooks/
-├── src/
-├── weights/
-├── outputs/
 ├── configs/
+│   └── config.yaml
+├── datasets/
+│   └── README.md
+├── notebooks/
+│   └── train_ppe_yolov8.py
+├── outputs/
+│   ├── evidence/
+│   ├── processed/
+│   └── reports/
+├── src/
+│   ├── config.py
+│   ├── database.py
+│   ├── detector.py
+│   ├── compliance.py
+│   ├── tracker.py
+│   ├── video_processor.py
+│   ├── reports.py
+│   └── web/
+│       ├── app.py
+│       ├── static/
+│       └── templates/
 ├── tests/
-
+├── weights/
+│   └── README.md
 ├── requirements.txt
+├── run.py
 └── README.md
 ```
 
----
+## Quick Start
 
-## Development Roadmap
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
 
-### Phase 1
+# Start the web dashboard (http://127.0.0.1:5000)
+python run.py web
+```
 
-Project setup and environment configuration
+### CLI Video/Image Processing
 
-### Phase 2
+```bash
+python run.py process path/to/video.mp4 --camera-id CAM-01 --zone "Main Workshop"
+```
 
-Dataset acquisition and preprocessing
+### Training Custom PPE Weights
 
-### Phase 3
+```bash
+python notebooks/train_ppe_yolov8.py --data datasets/ppe/data.yaml --epochs 50
+```
 
-Exploratory Data Analysis (EDA)
+### Running Tests
 
-### Phase 4
-
-Model training and validation
-
-### Phase 5
-
-Real-time video inference
-
-### Phase 6
-
-Worker tracking and violation detection
-
-### Phase 7
-
-Reporting and dashboard integration
-
-### Phase 8
-
-Deployment and optimization
-
----
-
-## Expected Outcomes
-
-* Improved PPE compliance monitoring
-* Reduced workplace safety violations
-* Automated safety reporting
-* Real-time incident detection
-* Scalable industrial safety solution
-
----
-
-## Future Enhancements
-
-* Multi-camera monitoring
-* Cloud deployment
-* Mobile alert notifications
-* Safety score dashboards
-* Predictive safety analytics
-
----
-
-## Contributors
-
-* Tuba Attar
-* Project Team Members
-
----
-
-## License
-
-This project is developed for educational and industrial research purposes.
+```bash
+pytest -v
+```

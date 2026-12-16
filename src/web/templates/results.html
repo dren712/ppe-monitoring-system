@@ -1,0 +1,132 @@
+{% extends "base.html" %}
+{% block title %}Detection Results - {{ app_title }}{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1>Detection Results</h1>
+    <p class="page-subtitle">Processed output, worker compliance breakdown, and recent analysis sessions.</p>
+  </div>
+  <a class="btn btn-primary" href="{{ url_for('upload') }}">Analyze Another File</a>
+</div>
+
+{% if result %}
+<section class="kpi-grid">
+  <div class="card kpi-card">
+    <div class="kpi-label">Source</div>
+    <div style="font-weight:700; margin-top:0.35rem;">{{ result.source_name }} ({{ result.source_type }})</div>
+  </div>
+  <div class="card kpi-card">
+    <div class="kpi-label">Frames / FPS</div>
+    <div class="kpi-value" style="font-size:1.5rem;">{{ result.total_frames }} &bull; {{ result.avg_fps }} FPS</div>
+  </div>
+  <div class="card kpi-card">
+    <div class="kpi-label">Worker Detections</div>
+    <div class="kpi-value">{{ result.total_workers_detected }}</div>
+  </div>
+  <div class="card kpi-card">
+    <div class="kpi-label">Logged Violations</div>
+    <div class="kpi-value warn">{{ result.violation_events }}</div>
+  </div>
+</section>
+
+<div class="grid-2">
+  <section class="card">
+    <h2>Annotated Output</h2>
+    {% if result.output_filename %}
+      {% if result.source_type == 'image' %}
+      <img class="media-frame" src="{{ url_for('serve_processed', filename=result.output_filename) }}" alt="Annotated detection output">
+      {% else %}
+      <video class="media-frame" controls>
+        <source src="{{ url_for('serve_processed', filename=result.output_filename) }}" type="video/mp4">
+        Your browser does not support HTML5 video playback.
+      </video>
+      {% endif %}
+      <p style="margin-top:0.75rem;">
+        <a class="btn btn-secondary btn-sm" href="{{ url_for('serve_processed', filename=result.output_filename) }}" download>Download Processed Media</a>
+      </p>
+    {% else %}
+      <p style="color:var(--muted);">No output media generated.</p>
+    {% endif %}
+  </section>
+
+  <section class="card">
+    <h2>Worker Compliance Snapshot</h2>
+    {% if result.worker_snapshot %}
+    <div tabindex="0" role="region" aria-label="Worker compliance snapshot" class="table-wrapper">
+      <table>
+        <thead>
+          <tr>
+            <th>Worker ID</th>
+            <th>Status</th>
+            <th>Detected PPE</th>
+            <th>Missing PPE</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for w in result.worker_snapshot %}
+          <tr>
+            <td data-label="Worker ID">{{ w.worker_id }}</td>
+            <td data-label="Status">
+              {% if w.is_compliant %}
+              <span class="badge badge-success">COMPLIANT</span>
+              {% else %}
+              <span class="badge badge-danger">VIOLATION</span>
+              {% endif %}
+            </td>
+            <td data-label="Detected PPE">{{ w.detected_ppe | join(', ') or 'None' }}</td>
+            <td data-label="Missing PPE">{{ w.missing_ppe | join(', ') or 'None' }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <p style="color:var(--muted);">No workers detected in the final frame.</p>
+    {% endif %}
+  </section>
+</div>
+{% else %}
+<section class="card">
+  <p style="color:var(--muted);">No recent analysis in this session yet. <a href="{{ url_for('upload') }}">Upload a video or image</a> to see results here.</p>
+</section>
+{% endif %}
+
+<section class="card" style="margin-top:1.5rem;">
+  <h2>Recent Processing Sessions</h2>
+  {% if sessions %}
+  <div tabindex="0" role="region" aria-label="Recent sessions" class="table-wrapper">
+    <table>
+      <thead>
+        <tr>
+          <th>ID</th>
+          <th>Source</th>
+          <th>Type</th>
+          <th>Camera</th>
+          <th>Frames</th>
+          <th>Workers</th>
+          <th>Violations</th>
+          <th>Avg FPS</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for s in sessions %}
+        <tr>
+          <td data-label="ID">#{{ s.id }}</td>
+          <td data-label="Source">{{ s.source_name }}</td>
+          <td data-label="Type">{{ s.source_type }}</td>
+          <td data-label="Camera">{{ s.camera_id }}</td>
+          <td data-label="Frames">{{ s.total_frames }}</td>
+          <td data-label="Workers">{{ s.total_workers_detected }}</td>
+          <td data-label="Violations">{{ s.violation_events }}</td>
+          <td data-label="Avg FPS">{{ s.avg_fps }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p style="color:var(--muted);">No sessions recorded yet.</p>
+  {% endif %}
+</section>
+{% endblock %}

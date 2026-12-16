@@ -1,0 +1,90 @@
+{% extends "base.html" %}
+{% block title %}Upload & Live Monitoring - {{ app_title }}{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1>Video / Image Upload &amp; Live Camera</h1>
+    <p class="page-subtitle">Analyze recorded CCTV footage, test images, or connect a live webcam / IP camera stream.</p>
+  </div>
+</div>
+
+{% if error %}
+<div class="alert alert-danger" role="alert">{{ error }}</div>
+{% endif %}
+
+<div class="grid-2">
+  <section class="card">
+    <h2>Upload Image or Video File</h2>
+    <form class="form-grid" method="post" action="{{ url_for('upload') }}" enctype="multipart/form-data">
+      <div class="form-group">
+        <label for="media">Select Image (.jpg, .png) or Video (.mp4, .avi, .mov)</label>
+        <input id="media" name="media" type="file" accept="image/*,video/*" required>
+      </div>
+      <div class="form-row">
+        <div class="form-group">
+          <label for="camera_id">Camera ID</label>
+          <input id="camera_id" name="camera_id" type="text" value="CAM-01">
+        </div>
+        <div class="form-group">
+          <label for="zone">Work Zone</label>
+          <input id="zone" name="zone" type="text" value="Main Workshop">
+        </div>
+      </div>
+      <div>
+        <button id="analyze-btn" type="submit" class="btn btn-primary">Run PPE Detection</button>
+        <span id="analyze-status" style="margin-left:0.75rem; font-size:0.88rem; color:var(--muted); display:none;">
+          Analyzing media with YOLOv8&hellip;
+        </span>
+      </div>
+    </form>
+  </section>
+
+  <section class="card">
+    <h2>Live CCTV / Webcam Stream</h2>
+    <form id="stream-form" class="form-grid" onsubmit="startStream(event)">
+      <div class="form-row">
+        <div class="form-group">
+          <label for="stream-source">Camera Index or RTSP/HTTP URL</label>
+          <input id="stream-source" type="text" value="0" placeholder="0 or rtsp://...">
+        </div>
+        <div class="form-group">
+          <label for="stream-cam">Camera ID</label>
+          <input id="stream-cam" type="text" value="CAM-LIVE">
+        </div>
+      </div>
+      <div style="display:flex; gap:0.5rem;">
+        <button type="submit" class="btn btn-primary">Start Live Stream</button>
+        <button type="button" class="btn btn-secondary" onclick="stopStream()">Stop Stream</button>
+      </div>
+    </form>
+    <div style="margin-top:1rem;">
+      <img id="live-feed-img" class="media-frame" alt="Live camera feed preview" style="display:none;">
+    </div>
+  </section>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+function startStream(e) {
+  e.preventDefault();
+  const src = encodeURIComponent(document.getElementById("stream-source").value || "0");
+  const cam = encodeURIComponent(document.getElementById("stream-cam").value || "CAM-LIVE");
+  const img = document.getElementById("live-feed-img");
+  img.src = `/video_feed?source=${src}&camera_id=${cam}`;
+  img.style.display = "block";
+}
+function stopStream() {
+  const img = document.getElementById("live-feed-img");
+  img.src = "";
+  img.style.display = "none";
+}
+document.querySelector('form[action*="upload"]')?.addEventListener("submit", () => {
+  const btn = document.getElementById("analyze-btn");
+  const status = document.getElementById("analyze-status");
+  if (btn) btn.disabled = true;
+  if (status) status.style.display = "inline";
+});
+</script>
+{% endblock %}

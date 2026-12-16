@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% block title %}Settings - {{ app_title }}{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1>Compliance &amp; Detection Settings</h1>
+    <p class="page-subtitle">Configure required PPE safety rules, confidence thresholds, and duplicate-event cooldowns.</p>
+  </div>
+</div>
+
+{% if saved_msg %}
+<div class="alert alert-success" role="status">{{ saved_msg }}</div>
+{% endif %}
+
+<section class="card" style="max-inline-size:680px;">
+  <form class="form-grid" method="post">
+    <div>
+      <strong style="display:block; margin-bottom:0.5rem; font-size:0.9rem; color:var(--muted);">Required PPE Classes</strong>
+      <div class="checkbox-row">
+        {% for item in all_ppe %}
+        <label class="checkbox-pill">
+          <input type="checkbox" name="required_ppe" value="{{ item }}" {% if item in cfg.compliance.required_ppe %}checked{% endif %}>
+          <span>{{ item | capitalize }}</span>
+        </label>
+        {% endfor %}
+      </div>
+    </div>
+
+    <div class="form-row">
+      <div class="form-group">
+        <label for="confidence_threshold">YOLO Confidence Threshold (0.10 – 0.95)</label>
+        <input id="confidence_threshold" name="confidence_threshold" type="number" step="0.05" min="0.1" max="0.95" value="{{ cfg.model.confidence_threshold }}">
+      </div>
+      <div class="form-group">
+        <label for="confirmation_frames">Confirmation Frames (1 – 30)</label>
+        <input id="confirmation_frames" name="confirmation_frames" type="number" min="1" max="30" value="{{ cfg.compliance.confirmation_frames }}">
+      </div>
+      <div class="form-group">
+        <label for="cooldown_seconds">Cooldown Seconds (0 – 300)</label>
+        <input id="cooldown_seconds" name="cooldown_seconds" type="number" step="1" min="0" max="300" value="{{ cfg.compliance.cooldown_seconds }}">
+      </div>
+    </div>
+
+    <div>
+      <button type="submit" class="btn btn-primary">Save Settings</button>
+    </div>
+  </form>
+</section>
+{% endblock %}

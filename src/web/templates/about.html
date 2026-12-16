@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% block title %}About Project - {{ app_title }}{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1>About the Project</h1>
+    <p class="page-subtitle">AI-Based PPE Compliance Detector and Monitoring System</p>
+  </div>
+</div>
+
+<div class="grid-2">
+  <section class="card">
+    <h2>System Architecture</h2>
+    <ol style="padding-left:1.25rem; display:grid; gap:0.5rem;">
+      <li><strong>Video Input:</strong> CCTV camera, webcam, IP stream, or uploaded video/image.</li>
+      <li><strong>Video Processing (OpenCV):</strong> Frame extraction, resizing, and preprocessing.</li>
+      <li><strong>YOLO Detection Model:</strong> Detects workers and PPE items (helmet, vest, goggles, gloves, mask).</li>
+      <li><strong>Compliance Analysis:</strong> Evaluates detected PPE against configurable safety rules.</li>
+      <li><strong>Tracking &amp; Confirmation:</strong> Persistent worker IDs, multi-frame confirmation, and cooldown duplicate control.</li>
+      <li><strong>Violation Logging &amp; Storage:</strong> SQLite database with timestamp, confidence, zone, and evidence frame.</li>
+      <li><strong>Web Dashboard &amp; Reports:</strong> Real-time analytics, Chart.js visualizations, and CSV/Excel exports.</li>
+    </ol>
+  </section>
+
+  <section class="card">
+    <h2>Project Team &amp; Institution</h2>
+    <p><strong>Department of Computer Engineering</strong><br>Pimpri Chinchwad Polytechnic, Pradhikaran, Nigdi, Pune &ndash; 411044</p>
+    <p><strong>Group No:</strong> 37 &bull; <strong>Project Guide:</strong> Mrs. M. T. Sandbhor &bull; <strong>H.O.D.:</strong> Prof. M. S. Malkar</p>
+    <div tabindex="0" role="region" aria-label="Team members" class="table-wrapper">
+      <table>
+        <thead>
+          <tr>
+            <th>Roll No</th>
+            <th>Name</th>
+            <th>Enrollment No</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr><td data-label="Roll No">139</td><td data-label="Name">Namrata Thorat</td><td data-label="Enrollment No">24211000166</td></tr>
+          <tr><td data-label="Roll No">174</td><td data-label="Name">Shreya Pandit</td><td data-label="Enrollment No">24211000208</td></tr>
+          <tr><td data-label="Roll No">158</td><td data-label="Name">Hindavi Patil</td><td data-label="Enrollment No">24211000185</td></tr>
+          <tr><td data-label="Roll No">179</td><td data-label="Name">Ankita Thite</td><td data-label="Enrollment No">24211000213</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+</div>
+{% endblock %}

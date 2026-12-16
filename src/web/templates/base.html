@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>{% block title %}{{ app_title }}{% endblock %}</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js" defer></script>
+  <script src="{{ url_for('static', filename='js/app.js') }}" defer></script>
+</head>
+<body>
+  <header class="site-header">
+    <div class="header-inner">
+      <a class="site-logo" href="{{ url_for('index') }}">
+        <span class="badge-dot" aria-hidden="true"></span>
+        <span>PPE Safety Monitor</span>
+      </a>
+
+      <nav class="site-nav" aria-label="Primary">
+        <button
+          class="menu-button"
+          type="button"
+          popovertarget="site-menu"
+          popovertargetaction="toggle"
+          aria-controls="site-menu"
+        >
+          Menu
+        </button>
+        <ul id="site-menu" class="site-menu" popover="auto">
+          <li><a href="{{ url_for('index') }}" {% if active_page == 'home' %}aria-current="page"{% endif %}>Dashboard</a></li>
+          <li><a href="{{ url_for('upload') }}" {% if active_page == 'upload' %}aria-current="page"{% endif %}>Upload / Live</a></li>
+          <li><a href="{{ url_for('results') }}" {% if active_page == 'results' %}aria-current="page"{% endif %}>Results</a></li>
+          <li><a href="{{ url_for('history') }}" {% if active_page == 'history' %}aria-current="page"{% endif %}>Violations</a></li>
+          <li><a href="{{ url_for('reports_page') }}" {% if active_page == 'reports' %}aria-current="page"{% endif %}>Reports</a></li>
+          <li><a href="{{ url_for('settings') }}" {% if active_page == 'settings' %}aria-current="page"{% endif %}>Settings</a></li>
+          <li><a href="{{ url_for('about') }}" {% if active_page == 'about' %}aria-current="page"{% endif %}>About</a></li>
+          <li><a href="{{ url_for('contact') }}" {% if active_page == 'contact' %}aria-current="page"{% endif %}>Contact</a></li>
+          {% if auth_enabled and logged_in_user %}
+          <li><a href="{{ url_for('logout') }}">Logout ({{ logged_in_user }})</a></li>
+          {% endif %}
+        </ul>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container">
+    {% block content %}{% endblock %}
+  </main>
+
+  <footer class="site-footer">
+    AI-Based PPE Compliance Detector &amp; Monitoring System &bull; Pimpri Chinchwad Polytechnic (Group 37)
+  </footer>
+
+  {% block scripts %}{% endblock %}
+</body>
+</html>

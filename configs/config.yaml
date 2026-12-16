@@ -1,0 +1,56 @@
+# PPE Compliance Detector and Monitoring System Configuration
+
+app:
+  name: "AI-Based PPE Compliance Detector & Monitoring System"
+  host: "0.0.0.0"
+  port: 5000
+  debug: false
+  secret_key: "ppe-monitoring-dev-secret-key"
+  auth:
+    enabled: false
+    username: "admin"
+    password: "changeme"
+
+model:
+  # Path to custom PPE YOLOv8 weights (e.g. weights/ppe_yolov8n.pt).
+  # Falls back to yolov8n.pt (or heuristic/demo mode if weights are unavailable).
+  weights_path: "weights/ppe_yolov8n.pt"
+  fallback_weights: "yolov8n.pt"
+  confidence_threshold: 0.35
+  iou_threshold: 0.45
+  device: "auto" # "auto", "cpu", "mps", "cuda"
+  imgsz: 640
+
+compliance:
+  # Required PPE items for every detected worker
+  required_ppe:
+    - "helmet"
+    - "vest"
+  # Optional PPE items that can also be monitored if trained in model
+  optional_ppe:
+    - "goggles"
+    - "gloves"
+    - "mask"
+  # Multi-frame persistence: number of consecutive frames a violation must
+  # persist before being confirmed as a logged event.
+  confirmation_frames: 3
+  # Cooldown (seconds) per (worker_track_id, violation_type) to avoid duplicate logs.
+  cooldown_seconds: 15.0
+
+tracker:
+  # Maximum frames a tracked worker can disappear before track expires
+  max_disappeared_frames: 20
+  # Minimum IoU to associate a worker box with an existing track
+  iou_threshold: 0.30
+
+camera:
+  default_id: "CAM-01"
+  default_zone: "Main Workshop"
+  frame_skip: 1
+
+storage:
+  database_path: "outputs/ppe_monitoring.db"
+  evidence_dir: "outputs/evidence"
+  processed_dir: "outputs/processed"
+  reports_dir: "outputs/reports"
+  uploads_dir: "outputs/uploads"

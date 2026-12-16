@@ -1,0 +1,74 @@
+{% extends "base.html" %}
+{% block title %}Reports & Analytics - {{ app_title }}{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1>Reports &amp; Safety Analytics</h1>
+    <p class="page-subtitle">Daily violation trends, PPE-wise breakdown, and exportable compliance reports.</p>
+  </div>
+  <div style="display:flex; gap:0.5rem; flex-wrap:wrap;">
+    <a class="btn btn-secondary" href="{{ url_for('export_csv') }}">Download CSV</a>
+    <a class="btn btn-secondary" href="{{ url_for('export_excel') }}">Download Excel (.xlsx)</a>
+    <a class="btn btn-primary" href="{{ url_for('export_pdf') }}">Download PDF</a>
+  </div>
+</div>
+
+<section class="grid-2">
+  <div class="card">
+    <h2>Daily Violation Trend</h2>
+    <canvas id="trendChart" height="210"></canvas>
+  </div>
+  <div class="card">
+    <h2>PPE-Wise Violation Counts</h2>
+    {% if stats.by_type %}
+    <div tabindex="0" role="region" aria-label="PPE-wise violation summary" class="table-wrapper">
+      <table>
+        <thead>
+          <tr>
+            <th>Violation Type</th>
+            <th>Count</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for v_type, cnt in stats.by_type.items() %}
+          <tr>
+            <td data-label="Violation Type"><span class="badge badge-danger">{{ v_type }}</span></td>
+            <td data-label="Count">{{ cnt }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <p style="color:var(--muted);">No violation statistics recorded yet.</p>
+    {% endif %}
+  </div>
+</section>
+{% endblock %}
+
+{% block scripts %}
+<script>
+document.addEventListener("DOMContentLoaded", () => {
+  const trend = {{ stats.daily_trend | tojson }};
+  const labels = trend.map(d => d.date);
+  const counts = trend.map(d => d.count);
+
+  new Chart(document.getElementById("trendChart"), {
+    type: "line",
+    data: {
+      labels: labels.length ? labels : ["Today"],
+      datasets: [{
+        label: "Violations per Day",
+        data: counts.length ? counts : [0],
+        borderColor: "#f59e0b",
+        backgroundColor: "rgba(245, 158, 11, 0.15)",
+        fill: true,
+        tension: 0.3
+      }]
+    },
+    options: { responsive: true }
+  });
+});
+</script>
+{% endblock %}

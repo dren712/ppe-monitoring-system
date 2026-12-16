@@ -1,0 +1,148 @@
+{% extends "base.html" %}
+{% block title %}Dashboard - {{ app_title }}{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1>PPE Compliance Dashboard</h1>
+    <p class="page-subtitle">Real-time worker safety monitoring, violation tracking, and compliance analytics.</p>
+  </div>
+  <div style="display:flex; gap:0.5rem; flex-wrap:wrap;">
+    <a class="btn btn-primary" href="{{ url_for('upload') }}">Analyze Video / Live Stream</a>
+    <a class="btn btn-secondary" href="{{ url_for('reports_page') }}">View Reports</a>
+  </div>
+</div>
+
+<section class="kpi-grid" aria-label="Key Safety Metrics">
+  <div class="card kpi-card">
+    <div class="kpi-label">Total Worker Detections</div>
+    <div class="kpi-value">{{ stats.total_workers_detected }}</div>
+  </div>
+  <div class="card kpi-card">
+    <div class="kpi-label">Total Violations</div>
+    <div class="kpi-value warn">{{ stats.total_violations }}</div>
+  </div>
+  <div class="card kpi-card">
+    <div class="kpi-label">Compliance Rate</div>
+    <div class="kpi-value ok">{{ stats.compliance_rate }}%</div>
+  </div>
+  <div class="card kpi-card">
+    <div class="kpi-label">Required PPE Rules</div>
+    <div style="margin-top:0.5rem; display:flex; gap:0.4rem; flex-wrap:wrap;">
+      {% for item in required_ppe %}
+        <span class="badge badge-info">{{ item | upper }}</span>
+      {% endfor %}
+    </div>
+  </div>
+</section>
+
+<section class="grid-2">
+  <div class="card">
+    <h2>Violations by PPE Type</h2>
+    <canvas id="typeChart" height="200"></canvas>
+  </div>
+  <div class="card">
+    <h2>Compliance Status Overview</h2>
+    <canvas id="complianceChart" height="200"></canvas>
+  </div>
+</section>
+
+<section class="card">
+  <div class="page-header" style="margin-bottom:0.75rem;">
+    <h2 style="margin:0;">Recent Confirmed Violations</h2>
+    <a class="btn btn-secondary btn-sm" href="{{ url_for('history') }}">View All History</a>
+  </div>
+
+  {% if stats.recent_violations %}
+  <div tabindex="0" role="region" aria-label="Recent violations" class="table-wrapper">
+    <table>
+      <thead>
+        <tr>
+          <th>ID</th>
+          <th>Timestamp</th>
+          <th>Worker</th>
+          <th>Violation Type</th>
+          <th>Confidence</th>
+          <th>Camera / Zone</th>
+          <th>Evidence</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for v in stats.recent_violations %}
+        <tr>
+          <td data-label="ID">#{{ v.id }}</td>
+          <td data-label="Timestamp">{{ v.timestamp }}</td>
+          <td data-label="Worker">{{ v.worker_id }}</td>
+          <td data-label="Violation Type"><span class="badge badge-danger">{{ v.violation_type }}</span></td>
+          <td data-label="Confidence">{{ (v.confidence * 100) | round(1) }}%</td>
+          <td data-label="Camera / Zone">{{ v.camera_id }} ({{ v.zone }})</td>
+          <td data-label="Evidence">
+            {% if v.evidence_image %}
+            <button type="button" class="btn btn-secondary btn-sm"
+              onclick="openEvidenceModal('{{ url_for('serve_evidence', filename=v.evidence_image) }}', '{{ v.violation_type }} - {{ v.timestamp }}')">
+              View Frame
+            </button>
+            {% else %}
+            &mdash;
+            {% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p style="color:var(--muted);">No violations logged yet. Upload a video or image to run detection.</p>
+  {% endif %}
+</section>
+
+<dialog id="evidence-dialog" closedby="any" aria-labelledby="evidence-modal-title">
+  <div class="dialog-header">
+    <h2 id="evidence-modal-title">Violation Evidence</h2>
+    <form method="dialog">
+      <button type="submit" class="btn btn-secondary btn-sm" autofocus>Close</button>
+    </form>
+  </div>
+  <img id="evidence-modal-img" class="evidence-preview" src="" alt="Violation evidence frame">
+</dialog>
+{% endblock %}
+
+{% block scripts %}
+<script>
+document.addEventListener("DOMContentLoaded", () => {
+  const byType = {{ stats.by_type | tojson }};
+  const compliant = {{ stats.compliant_detections | tojson }};
+  const totalWorkers = {{ stats.total_workers_detected | tojson }};
+  const nonCompliant = Math.max(0, totalWorkers - compliant);
+
+  const typeLabels = Object.keys(byType);
+  const typeCounts = Object.values(byType);
+
+  new Chart(document.getElementById("typeChart"), {
+    type: "bar",
+    data: {
+      labels: typeLabels.length ? typeLabels : ["No Violations"],
+      datasets: [{
+        label: "Violations",
+        data: typeCounts.length ? typeCounts : [0],
+        backgroundColor: "#ef4444",
+        borderRadius: 6
+      }]
+    },
+    options: { responsive: true, plugins: { legend: { display: false } } }
+  });
+
+  new Chart(document.getElementById("complianceChart"), {
+    type: "doughnut",
+    data: {
+      labels: ["Compliant", "Non-Compliant"],
+      datasets: [{
+        data: totalWorkers ? [compliant, nonCompliant] : [1, 0],
+        backgroundColor: ["#16a34a", "#dc2626"]
+      }]
+    },
+    options: { responsive: true }
+  });
+});
+</script>
+{% endblock %}

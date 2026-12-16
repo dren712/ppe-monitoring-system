@@ -1,0 +1,112 @@
+{% extends "base.html" %}
+{% block title %}Violation History - {{ app_title }}{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1>Violation History</h1>
+    <p class="page-subtitle">Filter, review, and manage confirmed PPE compliance violations.</p>
+  </div>
+  <div style="display:flex; gap:0.5rem;">
+    <a class="btn btn-secondary" href="{{ url_for('export_csv', type=filters.type, date_from=filters.date_from, date_to=filters.date_to) }}">Export CSV</a>
+    <a class="btn btn-primary" href="{{ url_for('export_excel', type=filters.type, date_from=filters.date_from, date_to=filters.date_to) }}">Export Excel</a>
+  </div>
+</div>
+
+<section class="card" style="margin-bottom:1.25rem;">
+  <form class="form-row" method="get" action="{{ url_for('history') }}">
+    <div class="form-group">
+      <label for="type">Violation Type</label>
+      <input id="type" name="type" type="text" value="{{ filters.type }}" placeholder="e.g. NO-Helmet">
+    </div>
+    <div class="form-group">
+      <label for="status">Review Status</label>
+      <select id="status" name="status">
+        <option value="">All</option>
+        <option value="Unreviewed" {% if filters.status == 'Unreviewed' %}selected{% endif %}>Unreviewed</option>
+        <option value="Reviewed" {% if filters.status == 'Reviewed' %}selected{% endif %}>Reviewed</option>
+        <option value="Resolved" {% if filters.status == 'Resolved' %}selected{% endif %}>Resolved</option>
+      </select>
+    </div>
+    <div class="form-group">
+      <label for="date_from">From Date</label>
+      <input id="date_from" name="date_from" type="date" value="{{ filters.date_from }}">
+    </div>
+    <div class="form-group">
+      <label for="date_to">To Date</label>
+      <input id="date_to" name="date_to" type="date" value="{{ filters.date_to }}">
+    </div>
+    <div class="form-group" style="justify-content:flex-end;">
+      <button type="submit" class="btn btn-primary">Filter</button>
+    </div>
+  </form>
+</section>
+
+<section class="card">
+  {% if violations %}
+  <div tabindex="0" role="region" aria-label="Violation history table" class="table-wrapper">
+    <table>
+      <thead>
+        <tr>
+          <th>ID</th>
+          <th>Date &amp; Time</th>
+          <th>Worker</th>
+          <th>Violation</th>
+          <th>Confidence</th>
+          <th>Camera / Zone</th>
+          <th>Status</th>
+          <th>Evidence</th>
+          <th>Actions</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for v in violations %}
+        <tr>
+          <td data-label="ID">#{{ v.id }}</td>
+          <td data-label="Date & Time">{{ v.timestamp }}</td>
+          <td data-label="Worker">{{ v.worker_id }}</td>
+          <td data-label="Violation"><span class="badge badge-danger">{{ v.violation_type }}</span></td>
+          <td data-label="Confidence">{{ (v.confidence * 100) | round(1) }}%</td>
+          <td data-label="Camera / Zone">{{ v.camera_id }} / {{ v.zone }}</td>
+          <td data-label="Status">
+            <span class="badge {% if v.status == 'Resolved' %}badge-success{% elif v.status == 'Reviewed' %}badge-info{% else %}badge-danger{% endif %}">
+              {{ v.status }}
+            </span>
+          </td>
+          <td data-label="Evidence">
+            {% if v.evidence_image %}
+            <button type="button" class="btn btn-secondary btn-sm"
+              onclick="openEvidenceModal('{{ url_for('serve_evidence', filename=v.evidence_image) }}', '{{ v.violation_type }} - {{ v.timestamp }}')">
+              View
+            </button>
+            {% else %}
+            &mdash;
+            {% endif %}
+          </td>
+          <td data-label="Actions">
+            <div class="action-group">
+              <button type="button" class="btn btn-secondary btn-sm" onclick="updateViolationStatus({{ v.id }}, 'Reviewed')">Review</button>
+              <button type="button" class="btn btn-secondary btn-sm" onclick="updateViolationStatus({{ v.id }}, 'Resolved')">Resolve</button>
+              <button type="button" class="btn btn-danger btn-sm" onclick="deleteViolation({{ v.id }})">Delete</button>
+            </div>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p style="color:var(--muted);">No matching violation records found.</p>
+  {% endif %}
+</section>
+
+<dialog id="evidence-dialog" closedby="any" aria-labelledby="evidence-modal-title">
+  <div class="dialog-header">
+    <h2 id="evidence-modal-title">Violation Evidence</h2>
+    <form method="dialog">
+      <button type="submit" class="btn btn-secondary btn-sm" autofocus>Close</button>
+    </form>
+  </div>
+  <img id="evidence-modal-img" class="evidence-preview" src="" alt="Violation evidence frame">
+</dialog>
+{% endblock %}
