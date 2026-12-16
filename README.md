@@ -2,9 +2,6 @@
 
 An end-to-end computer vision and web monitoring system that detects workers and Personal Protective Equipment (PPE) from CCTV/webcam streams, uploaded videos, or images, confirms compliance violations across multiple frames, logs evidence to SQLite, and provides a Flask + Chart.js dashboard with CSV, Excel, and PDF reporting.
 
-- **Repository:** https://github.com/dren712/ppe-monitoring-system
-- **Live Vercel Demo:** https://ppe-monitoring-system.vercel.app
-
 ---
 
 ## Key Features
@@ -71,7 +68,7 @@ ppe-monitoring-system/
 ## Quick Start (Local Full ML Mode)
 
 ```bash
-git clone https://github.com/dren712/ppe-monitoring-system
+git clone <your-repo-url>
 cd ppe-monitoring-system
 
 python3 -m venv .venv
