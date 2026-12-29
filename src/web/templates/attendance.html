@@ -1,0 +1,213 @@
+{% extends "base.html" %}
+{% block title %}Face Attendance - {{ app_title }}{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1>Face Detection &amp; Worker Attendance</h1>
+    <p class="page-subtitle">Register worker faces, run live webcam or photo check-in with PPE verification, and review attendance logs.</p>
+  </div>
+</div>
+
+<div class="grid-2">
+  <section class="card">
+    <h2>Register Worker Face</h2>
+    <form class="form-grid" method="post" action="{{ url_for('register_worker_route') }}" enctype="multipart/form-data">
+      <div class="form-row">
+        <div class="form-group">
+          <label for="worker_code">Employee / Worker Code</label>
+          <input id="worker_code" name="worker_code" type="text" placeholder="EMP-103" required>
+        </div>
+        <div class="form-group">
+          <label for="name">Full Name</label>
+          <input id="name" name="name" type="text" placeholder="Worker Name" required>
+        </div>
+      </div>
+      <div class="form-row">
+        <div class="form-group">
+          <label for="department">Department / Zone</label>
+          <input id="department" name="department" type="text" value="Assembly Bay">
+        </div>
+        <div class="form-group">
+          <label for="reg-photo">Reference Face Photo</label>
+          <input id="reg-photo" name="photo" type="file" accept="image/*" required>
+        </div>
+      </div>
+      <div>
+        <button type="submit" class="btn btn-primary">Register Worker</button>
+      </div>
+    </form>
+  </section>
+
+  <section class="card">
+    <h2>Face + PPE Check-In</h2>
+    <form class="form-grid" method="post" action="{{ url_for('attendance_checkin') }}" enctype="multipart/form-data">
+      <div class="form-row">
+        <div class="form-group">
+          <label for="checkin-photo">Upload Check-In Photo</label>
+          <input id="checkin-photo" name="photo" type="file" accept="image/*" required>
+        </div>
+        <div class="form-group">
+          <label for="camera_id">Gate / Camera ID</label>
+          <input id="camera_id" name="camera_id" type="text" value="CAM-GATE">
+        </div>
+      </div>
+      <div style="display:flex; gap:0.5rem; flex-wrap:wrap;">
+        <button type="submit" class="btn btn-primary">Check In (Photo)</button>
+        <button type="button" class="btn btn-secondary" onclick="startWebcamCheckin()">Use Browser Webcam</button>
+        <button type="button" id="capture-btn" class="btn btn-primary" style="display:none;" onclick="captureAndCheckin()">Capture &amp; Verify</button>
+      </div>
+    </form>
+    <div style="margin-top:0.75rem;">
+      <video id="att-webcam" class="media-frame" autoplay playsinline style="display:none; max-block-size:240px;"></video>
+      <canvas id="att-canvas" style="display:none;"></canvas>
+    </div>
+  </section>
+</div>
+
+<section class="card" style="margin-bottom:1.25rem;">
+  <h2>Registered Workers ({{ workers | length }})</h2>
+  {% if workers %}
+  <div tabindex="0" role="region" aria-label="Registered workers" class="table-wrapper">
+    <table>
+      <thead>
+        <tr>
+          <th>Code</th>
+          <th>Name</th>
+          <th>Department</th>
+          <th>Face Signature</th>
+          <th>Actions</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for w in workers %}
+        <tr>
+          <td data-label="Code"><strong>{{ w.worker_code }}</strong></td>
+          <td data-label="Name">{{ w.name }}</td>
+          <td data-label="Department">{{ w.department }}</td>
+          <td data-label="Face Signature">
+            {% if w.face_signature %}
+            <span class="badge badge-success">Enrolled</span>
+            {% else %}
+            <span class="badge badge-info">Demo Profile</span>
+            {% endif %}
+          </td>
+          <td data-label="Actions">
+            <button type="button" class="btn btn-danger btn-sm" onclick="deleteWorker({{ w.id }})">Remove</button>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p style="color:var(--muted);">No workers registered yet.</p>
+  {% endif %}
+</section>
+
+<section class="card">
+  <h2>Attendance Logs</h2>
+  {% if logs %}
+  <div tabindex="0" role="region" aria-label="Attendance logs" class="table-wrapper">
+    <table>
+      <thead>
+        <tr>
+          <th>Timestamp</th>
+          <th>Code</th>
+          <th>Name</th>
+          <th>Department</th>
+          <th>PPE Status</th>
+          <th>Match Conf</th>
+          <th>Snapshot</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for log in logs %}
+        <tr>
+          <td data-label="Timestamp">{{ log.timestamp }}</td>
+          <td data-label="Code">{{ log.worker_code }}</td>
+          <td data-label="Name">{{ log.worker_name }}</td>
+          <td data-label="Department">{{ log.department }}</td>
+          <td data-label="PPE Status">
+            <span class="badge {% if log.ppe_status == 'COMPLIANT' %}badge-success{% else %}badge-danger{% endif %}">
+              {{ log.ppe_status }}
+            </span>
+          </td>
+          <td data-label="Match Conf">{{ (log.confidence * 100) | round(1) }}%</td>
+          <td data-label="Snapshot">
+            {% if log.snapshot_image %}
+            <button type="button" class="btn btn-secondary btn-sm"
+              onclick="openEvidenceModal('{{ url_for('serve_evidence', filename=log.snapshot_image) }}', '{{ log.worker_name }} ({{ log.ppe_status }})')">
+              View
+            </button>
+            {% else %}
+            &mdash;
+            {% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p style="color:var(--muted);">No attendance check-ins recorded yet.</p>
+  {% endif %}
+</section>
+
+<dialog id="evidence-dialog" closedby="any" aria-labelledby="evidence-modal-title">
+  <div class="dialog-header">
+    <h2 id="evidence-modal-title">Attendance Snapshot</h2>
+    <form method="dialog">
+      <button type="submit" class="btn btn-secondary btn-sm" autofocus>Close</button>
+    </form>
+  </div>
+  <img id="evidence-modal-img" class="evidence-preview" src="" alt="Attendance check-in snapshot">
+</dialog>
+{% endblock %}
+
+{% block scripts %}
+<script>
+let webcamStream = null;
+
+async function startWebcamCheckin() {
+  const video = document.getElementById("att-webcam");
+  const btn = document.getElementById("capture-btn");
+  try {
+    webcamStream = await navigator.mediaDevices.getUserMedia({ video: true });
+    video.srcObject = webcamStream;
+    video.style.display = "block";
+    btn.style.display = "inline-flex";
+  } catch (err) {
+    alert("Could not access browser webcam: " + err.message);
+  }
+}
+
+async function captureAndCheckin() {
+  const video = document.getElementById("att-webcam");
+  const canvas = document.getElementById("att-canvas");
+  canvas.width = video.videoWidth || 640;
+  canvas.height = video.videoHeight || 480;
+  canvas.getContext("2d").drawImage(video, 0, 0, canvas.width, canvas.height);
+  const dataUrl = canvas.toDataURL("image/jpeg", 0.9);
+
+  const formData = new FormData();
+  formData.append("snapshot_data", dataUrl);
+  formData.append("camera_id", document.getElementById("camera_id").value || "CAM-GATE");
+
+  const res = await fetch("{{ url_for('attendance_checkin') }}", {
+    method: "POST",
+    body: formData
+  });
+  if (res.ok) {
+    if (webcamStream) webcamStream.getTracks().forEach(t => t.stop());
+    window.location.reload();
+  }
+}
+
+async function deleteWorker(id) {
+  if (!confirm("Remove this registered worker?")) return;
+  const res = await fetch(`/api/workers/${id}`, { method: "DELETE" });
+  if (res.ok) window.location.reload();
+}
+</script>
+{% endblock %}

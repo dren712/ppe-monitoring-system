@@ -31,6 +31,8 @@
           <li><a href="{{ url_for('upload') }}" {% if active_page == 'upload' %}aria-current="page"{% endif %}>Upload / Live</a></li>
           <li><a href="{{ url_for('results') }}" {% if active_page == 'results' %}aria-current="page"{% endif %}>Results</a></li>
           <li><a href="{{ url_for('history') }}" {% if active_page == 'history' %}aria-current="page"{% endif %}>Violations</a></li>
+          <li><a href="{{ url_for('attendance_page') }}" {% if active_page == 'attendance' %}aria-current="page"{% endif %}>Attendance</a></li>
+          <li><a href="{{ url_for('hardware_page') }}" {% if active_page == 'hardware' %}aria-current="page"{% endif %}>Hardware</a></li>
           <li><a href="{{ url_for('reports_page') }}" {% if active_page == 'reports' %}aria-current="page"{% endif %}>Reports</a></li>
           <li><a href="{{ url_for('settings') }}" {% if active_page == 'settings' %}aria-current="page"{% endif %}>Settings</a></li>
           <li><a href="{{ url_for('about') }}" {% if active_page == 'about' %}aria-current="page"{% endif %}>About</a></li>

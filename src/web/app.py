@@ -2,10 +2,15 @@
 
 from __future__ import annotations
 
+import base64
 from datetime import datetime, timedelta
+import io
 import os
 from pathlib import Path
 from typing import Any
+
+import numpy as np
+from PIL import Image
 
 from flask import (
     Flask,
@@ -23,8 +28,11 @@ from flask import (
 from werkzeug.utils import secure_filename
 
 from src.config import load_config
+from src.compliance import ComplianceAnalyzer
 from src.database import Database
-from src.detector import PPEDetector
+from src.detector import PPEDetector, draw_detections
+from src.face_attendance import FaceAttendanceEngine, draw_face_boxes
+from src.hardware import HardwareManager
 from src.reports import ReportGenerator
 from src.video_processor import VideoProcessor
 
@@ -50,6 +58,8 @@ def create_app(
     storage = cfg.get("storage", {})
     db = Database(storage.get("database_path", "outputs/ppe_monitoring.db"))
     reports = ReportGenerator(db, storage.get("reports_dir", "outputs/reports"))
+    face_engine = FaceAttendanceEngine()
+    hardware_mgr = HardwareManager(db)
 
     # Seed sample demo records when running in ephemeral Vercel demo environment
     if os.environ.get("VERCEL") and db.get_summary_stats()["total_workers_detected"] == 0:
@@ -350,6 +360,198 @@ def create_app(
             abort(404)
         return jsonify({"deleted": violation_id})
 
+    # --- Face Detection & Worker Attendance ---
+
+    @app.get("/attendance")
+    def attendance_page() -> str:
+        workers = db.get_registered_workers()
+        date_filter = request.args.get("date", "").strip()
+        dept_filter = request.args.get("department", "").strip()
+        logs = db.get_attendance_logs(
+            limit=100,
+            date_filter=date_filter or None,
+            department=dept_filter or None,
+        )
+        return render_template(
+            "attendance.html",
+            active_page="attendance",
+            workers=workers,
+            logs=logs,
+            filters={"date": date_filter, "department": dept_filter},
+        )
+
+    @app.post("/attendance/register")
+    def register_worker_route() -> Any:
+        worker_code = request.form.get("worker_code", "").strip().upper()
+        name = request.form.get("name", "").strip()
+        department = request.form.get("department", "Operations").strip() or "Operations"
+        file = request.files.get("photo")
+
+        if not worker_code or not name or not file or not file.filename:
+            return redirect(url_for("attendance_page"))
+
+        ev_dir = Path(storage.get("evidence_dir", "outputs/evidence"))
+        ev_dir.mkdir(parents=True, exist_ok=True)
+        fname = f"worker_{secure_filename(worker_code)}_{datetime.now().strftime('%Y%m%d%H%M%S')}.jpg"
+        save_path = ev_dir / fname
+
+        rgb = np.array(Image.open(file.stream).convert("RGB"))
+        Image.fromarray(rgb, mode="RGB").save(save_path, format="JPEG")
+        bgr = rgb[:, :, ::-1].copy()
+
+        boxes = face_engine.detect_faces(bgr)
+        sig_json = None
+        if boxes:
+            sig = face_engine.extract_signature(bgr, boxes[0])
+            sig_json = face_engine.signature_to_json(sig)
+
+        db.register_worker(
+            worker_code=worker_code,
+            name=name,
+            department=department,
+            photo_filename=fname,
+            face_signature=sig_json,
+        )
+        return redirect(url_for("attendance_page"))
+
+    @app.post("/attendance/checkin")
+    def attendance_checkin() -> Any:
+        file = request.files.get("photo")
+        snapshot_b64 = request.form.get("snapshot_data", "").strip()
+        camera_id = request.form.get("camera_id", "CAM-GATE").strip() or "CAM-GATE"
+        zone = request.form.get("zone", "Main Gate").strip() or "Main Gate"
+
+        if file and file.filename:
+            rgb = np.array(Image.open(file.stream).convert("RGB"))
+        elif snapshot_b64.startswith("data:image"):
+            header, b64_data = snapshot_b64.split(",", 1)
+            raw_bytes = base64.b64decode(b64_data)
+            rgb = np.array(Image.open(io.BytesIO(raw_bytes)).convert("RGB"))
+        else:
+            return redirect(url_for("attendance_page"))
+
+        bgr = rgb[:, :, ::-1].copy()
+        workers = db.get_registered_workers()
+        matches = face_engine.identify_in_frame(bgr, workers)
+
+        # Also run PPE compliance check on the same check-in frame
+        processor = get_processor()
+        detections = processor.detector.detect(bgr)
+        analyzer = ComplianceAnalyzer(
+            required_ppe=cfg.get("compliance", {}).get("required_ppe", ["helmet", "vest"])
+        )
+        worker_results = analyzer.analyze(detections)
+        all_compliant = bool(worker_results) and all(w.is_compliant for w in worker_results)
+        ppe_status = "COMPLIANT" if (all_compliant or not worker_results) else "VIOLATION"
+
+        annotated = draw_detections(bgr, worker_results, detections)
+        annotated = draw_face_boxes(annotated, matches)
+
+        ev_dir = Path(storage.get("evidence_dir", "outputs/evidence"))
+        ev_dir.mkdir(parents=True, exist_ok=True)
+        snap_name = f"att_{datetime.now().strftime('%Y%m%d_%H%M%S_%f')}.jpg"
+        Image.fromarray(annotated[:, :, ::-1].astype(np.uint8), mode="RGB").save(
+            ev_dir / snap_name, format="JPEG"
+        )
+
+        logged_entries = []
+        for m in matches:
+            row_id, is_new = db.log_attendance(
+                worker_code=m.worker_code,
+                worker_name=m.worker_name,
+                department=m.department,
+                camera_id=camera_id,
+                zone=zone,
+                confidence=m.confidence,
+                ppe_status=ppe_status,
+                snapshot_image=snap_name,
+                dedupe_same_day=False,
+            )
+            logged_entries.append(
+                {
+                    "id": row_id,
+                    "worker_code": m.worker_code,
+                    "worker_name": m.worker_name,
+                    "ppe_status": ppe_status,
+                    "confidence": m.confidence,
+                }
+            )
+
+        if ppe_status == "VIOLATION":
+            hardware_mgr.dispatch_event("violation", camera_id, {"snapshot": snap_name})
+        elif any(m.is_known for m in matches):
+            hardware_mgr.dispatch_event(
+                "compliant", camera_id, {"worker": matches[0].worker_code}
+            )
+
+        if request.accept_mimetypes.best == "application/json" or snapshot_b64:
+            return jsonify({"checked_in": logged_entries, "ppe_status": ppe_status})
+        return redirect(url_for("attendance_page"))
+
+    @app.delete("/api/workers/<int:worker_id>")
+    def api_delete_worker(worker_id: int) -> Any:
+        if not db.delete_registered_worker(worker_id):
+            abort(404)
+        return jsonify({"deleted": worker_id})
+
+    # --- Hardware Side Connection ---
+
+    @app.route("/hardware", methods=["GET", "POST"])
+    def hardware_page() -> Any:
+        if request.method == "POST":
+            name = request.form.get("name", "").strip()
+            device_type = request.form.get("device_type", "IP Camera (RTSP)").strip()
+            endpoint = request.form.get("endpoint", "").strip()
+            camera_id = request.form.get("camera_id", "CAM-01").strip() or "CAM-01"
+            zone = request.form.get("zone", "Main Workshop").strip() or "Main Workshop"
+            trig_viol = bool(request.form.get("trigger_on_violation"))
+            trig_comp = bool(request.form.get("trigger_on_compliant"))
+
+            if name and endpoint:
+                db.add_hardware_device(
+                    name=name,
+                    device_type=device_type,
+                    endpoint=endpoint,
+                    camera_id=camera_id,
+                    zone=zone,
+                    trigger_on_violation=trig_viol,
+                    trigger_on_compliant=trig_comp,
+                )
+            return redirect(url_for("hardware_page"))
+
+        devices = db.get_hardware_devices()
+        events = db.get_hardware_events(limit=30)
+        return render_template(
+            "hardware.html",
+            active_page="hardware",
+            devices=devices,
+            events=events,
+        )
+
+    @app.post("/api/hardware/<int:device_id>/ping")
+    def api_ping_hardware(device_id: int) -> Any:
+        devices = [d for d in db.get_hardware_devices() if d["id"] == device_id]
+        if not devices:
+            abort(404)
+        result = hardware_mgr.ping_device(devices[0])
+        return jsonify(result)
+
+    @app.post("/api/hardware/<int:device_id>/trigger")
+    def api_trigger_hardware(device_id: int) -> Any:
+        devices = [d for d in db.get_hardware_devices() if d["id"] == device_id]
+        if not devices:
+            abort(404)
+        data = request.get_json(silent=True) or {}
+        action = str(data.get("action", "ALERT_BUZZER"))
+        result = hardware_mgr.trigger_device(devices[0], action, {"manual": True})
+        return jsonify(result)
+
+    @app.delete("/api/hardware/<int:device_id>")
+    def api_delete_hardware(device_id: int) -> Any:
+        if not db.delete_hardware_device(device_id):
+            abort(404)
+        return jsonify({"deleted": device_id})
+
     return app
 
 
@@ -397,3 +599,18 @@ def _seed_demo_data(db: Database, evidence_dir: str | Path) -> None:
         violation_events=4,
         avg_fps=28.4,
     )
+
+    # Seed sample registered workers, attendance logs, and hardware devices for demo
+    db.register_worker("EMP-101", "Aarav Sharma", "Assembly Bay")
+    db.register_worker("EMP-102", "Priya Deshmukh", "Welding Zone")
+    db.log_attendance("EMP-101", "Aarav Sharma", "Assembly Bay", "CAM-GATE", "Main Gate", 0.94, "COMPLIANT")
+    db.log_attendance("EMP-102", "Priya Deshmukh", "Welding Zone", "CAM-GATE", "Main Gate", 0.91, "VIOLATION")
+
+    dev1 = db.add_hardware_device(
+        "Main Gate IP Camera", "IP Camera (RTSP)", "rtsp://192.168.1.50:554/stream1", "CAM-01", "Main Gate", True, False
+    )
+    dev2 = db.add_hardware_device(
+        "ESP32 Buzzer & Gate Relay", "ESP32 / Arduino Relay", "http://192.168.1.120/trigger", "CAM-GATE", "Main Gate", True, True
+    )
+    db.log_hardware_event(dev1, "Main Gate IP Camera", "PING", "rtsp://192.168.1.50:554/stream1", "Simulated (Demo)")
+    db.log_hardware_event(dev2, "ESP32 Buzzer & Gate Relay", "OPEN_GATE", '{"worker":"EMP-101"}', "Simulated (Demo)")

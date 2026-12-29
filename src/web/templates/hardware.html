@@ -1,0 +1,165 @@
+{% extends "base.html" %}
+{% block title %}Hardware Connections - {{ app_title }}{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1>Hardware Side Connections</h1>
+    <p class="page-subtitle">Connect CCTV/IP cameras, ESP32/Arduino alarm relays, and access gates to trigger on PPE compliance events.</p>
+  </div>
+</div>
+
+<section class="card" style="margin-bottom:1.25rem;">
+  <h2>Add Hardware Device</h2>
+  <form class="form-grid" method="post" action="{{ url_for('hardware_page') }}">
+    <div class="form-row">
+      <div class="form-group">
+        <label for="dev-name">Device Name</label>
+        <input id="dev-name" name="name" type="text" placeholder="e.g. Gate-1 ESP32 Buzzer" required>
+      </div>
+      <div class="form-group">
+        <label for="device_type">Device Type</label>
+        <select id="device_type" name="device_type">
+          <option value="IP Camera (RTSP)">IP Camera (RTSP)</option>
+          <option value="USB / Local Webcam">USB / Local Webcam</option>
+          <option value="ESP32 / Arduino Relay">ESP32 / Arduino Relay (HTTP)</option>
+          <option value="Raspberry Pi Edge Node">Raspberry Pi Edge Node</option>
+          <option value="Access Gate / Buzzer">Access Gate / Buzzer</option>
+        </select>
+      </div>
+      <div class="form-group">
+        <label for="endpoint">Endpoint / RTSP URL / Camera Index</label>
+        <input id="endpoint" name="endpoint" type="text" placeholder="http://192.168.1.120/trigger or rtsp://... or 0" required>
+      </div>
+    </div>
+
+    <div class="form-row">
+      <div class="form-group">
+        <label for="hw-cam">Mapped Camera ID</label>
+        <input id="hw-cam" name="camera_id" type="text" value="CAM-01">
+      </div>
+      <div class="form-group">
+        <label for="hw-zone">Zone</label>
+        <input id="hw-zone" name="zone" type="text" value="Main Workshop">
+      </div>
+      <div class="form-group" style="justify-content:flex-end;">
+        <div class="checkbox-row">
+          <label class="checkbox-pill">
+            <input type="checkbox" name="trigger_on_violation" value="1" checked>
+            <span>Alert on Violation</span>
+          </label>
+          <label class="checkbox-pill">
+            <input type="checkbox" name="trigger_on_compliant" value="1">
+            <span>Open Gate on Compliant</span>
+          </label>
+        </div>
+      </div>
+    </div>
+
+    <div>
+      <button type="submit" class="btn btn-primary">Connect Device</button>
+    </div>
+  </form>
+</section>
+
+<section class="card" style="margin-bottom:1.25rem;">
+  <h2>Connected Hardware Devices ({{ devices | length }})</h2>
+  {% if devices %}
+  <div tabindex="0" role="region" aria-label="Connected hardware devices" class="table-wrapper">
+    <table>
+      <thead>
+        <tr>
+          <th>Device</th>
+          <th>Type</th>
+          <th>Endpoint</th>
+          <th>Zone</th>
+          <th>Status</th>
+          <th>Last Checked</th>
+          <th>Controls</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for d in devices %}
+        <tr>
+          <td data-label="Device"><strong>{{ d.name }}</strong></td>
+          <td data-label="Type">{{ d.device_type }}</td>
+          <td data-label="Endpoint"><code>{{ d.endpoint }}</code></td>
+          <td data-label="Zone">{{ d.camera_id }} / {{ d.zone }}</td>
+          <td data-label="Status">
+            <span class="badge {% if d.status == 'Online' %}badge-success{% elif d.status == 'Offline' %}badge-danger{% else %}badge-info{% endif %}">
+              {{ d.status }}
+            </span>
+          </td>
+          <td data-label="Last Checked">{{ d.last_checked or 'Never' }}</td>
+          <td data-label="Controls">
+            <div class="action-group">
+              <button type="button" class="btn btn-secondary btn-sm" onclick="pingDevice({{ d.id }})">Ping</button>
+              <button type="button" class="btn btn-primary btn-sm" onclick="triggerDevice({{ d.id }}, 'ALERT_BUZZER')">Test Buzzer</button>
+              <button type="button" class="btn btn-secondary btn-sm" onclick="triggerDevice({{ d.id }}, 'OPEN_GATE')">Test Gate</button>
+              <button type="button" class="btn btn-danger btn-sm" onclick="deleteDevice({{ d.id }})">Remove</button>
+            </div>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p style="color:var(--muted);">No hardware devices configured yet.</p>
+  {% endif %}
+</section>
+
+<section class="card">
+  <h2>Hardware Trigger &amp; Ping Log</h2>
+  {% if events %}
+  <div tabindex="0" role="region" aria-label="Hardware event log" class="table-wrapper">
+    <table>
+      <thead>
+        <tr>
+          <th>Timestamp</th>
+          <th>Device</th>
+          <th>Event</th>
+          <th>Payload</th>
+          <th>Response</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for ev in events %}
+        <tr>
+          <td data-label="Timestamp">{{ ev.timestamp }}</td>
+          <td data-label="Device">{{ ev.device_name }}</td>
+          <td data-label="Event"><span class="badge badge-info">{{ ev.event_type }}</span></td>
+          <td data-label="Payload"><code>{{ ev.payload }}</code></td>
+          <td data-label="Response">{{ ev.response_status }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p style="color:var(--muted);">No hardware events logged yet.</p>
+  {% endif %}
+</section>
+{% endblock %}
+
+{% block scripts %}
+<script>
+async function pingDevice(id) {
+  const res = await fetch(`/api/hardware/${id}/ping`, { method: "POST" });
+  if (res.ok) window.location.reload();
+}
+async function triggerDevice(id, action) {
+  const res = await fetch(`/api/hardware/${id}/trigger`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ action })
+  });
+  if (res.ok) window.location.reload();
+}
+async function deleteDevice(id) {
+  if (!confirm("Remove this hardware device?")) return;
+  const res = await fetch(`/api/hardware/${id}`, { method: "DELETE" });
+  if (res.ok) window.location.reload();
+}
+</script>
+{% endblock %}

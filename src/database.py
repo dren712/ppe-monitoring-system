@@ -43,6 +43,59 @@ CREATE TABLE IF NOT EXISTS detection_sessions (
     output_path TEXT,
     created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
 );
+
+CREATE TABLE IF NOT EXISTS registered_workers (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    worker_code TEXT NOT NULL UNIQUE,
+    name TEXT NOT NULL,
+    department TEXT NOT NULL DEFAULT 'Operations',
+    photo_filename TEXT,
+    face_signature TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+);
+
+CREATE TABLE IF NOT EXISTS attendance_logs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    worker_code TEXT NOT NULL,
+    worker_name TEXT NOT NULL,
+    department TEXT NOT NULL DEFAULT 'Operations',
+    timestamp TEXT NOT NULL,
+    date TEXT NOT NULL,
+    time TEXT NOT NULL,
+    camera_id TEXT NOT NULL DEFAULT 'CAM-01',
+    zone TEXT NOT NULL DEFAULT 'Main Gate',
+    confidence REAL NOT NULL DEFAULT 0.0,
+    ppe_status TEXT NOT NULL DEFAULT 'COMPLIANT',
+    snapshot_image TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_attendance_date ON attendance_logs(date);
+CREATE INDEX IF NOT EXISTS idx_attendance_worker ON attendance_logs(worker_code);
+
+CREATE TABLE IF NOT EXISTS hardware_devices (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    device_type TEXT NOT NULL,
+    endpoint TEXT NOT NULL,
+    camera_id TEXT NOT NULL DEFAULT 'CAM-01',
+    zone TEXT NOT NULL DEFAULT 'Main Workshop',
+    trigger_on_violation INTEGER NOT NULL DEFAULT 1,
+    trigger_on_compliant INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'Configured',
+    last_checked TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+);
+
+CREATE TABLE IF NOT EXISTS hardware_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    device_id INTEGER NOT NULL,
+    device_name TEXT NOT NULL,
+    event_type TEXT NOT NULL,
+    payload TEXT,
+    response_status TEXT NOT NULL,
+    timestamp TEXT NOT NULL
+);
 """
 
 
@@ -301,3 +354,230 @@ class Database:
                 "monthly_trend": monthly_trend,
                 "recent_violations": [dict(r) for r in recent_rows],
             }
+
+    # --- Worker Registration & Attendance ---
+
+    def register_worker(
+        self,
+        worker_code: str,
+        name: str,
+        department: str = "Operations",
+        photo_filename: str | None = None,
+        face_signature: str | None = None,
+    ) -> int:
+        """Register or update a worker profile for face-based attendance."""
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO registered_workers (
+                    worker_code, name, department, photo_filename, face_signature
+                ) VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(worker_code) DO UPDATE SET
+                    name = excluded.name,
+                    department = excluded.department,
+                    photo_filename = COALESCE(excluded.photo_filename, registered_workers.photo_filename),
+                    face_signature = COALESCE(excluded.face_signature, registered_workers.face_signature)
+                """,
+                (worker_code, name, department, photo_filename, face_signature),
+            )
+            row = conn.execute(
+                "SELECT id FROM registered_workers WHERE worker_code = ?",
+                (worker_code,),
+            ).fetchone()
+            return int(row["id"])
+
+    def get_registered_workers(self) -> list[dict[str, Any]]:
+        """List all registered workers."""
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT id, worker_code, name, department, photo_filename, face_signature, created_at
+                FROM registered_workers
+                ORDER BY name ASC
+                """
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def delete_registered_worker(self, worker_id: int) -> bool:
+        """Delete a registered worker profile."""
+        with self._connect() as conn:
+            cur = conn.execute("DELETE FROM registered_workers WHERE id = ?", (worker_id,))
+            return cur.rowcount > 0
+
+    def log_attendance(
+        self,
+        worker_code: str,
+        worker_name: str,
+        department: str = "Operations",
+        camera_id: str = "CAM-01",
+        zone: str = "Main Gate",
+        confidence: float = 0.0,
+        ppe_status: str = "COMPLIANT",
+        snapshot_image: str | None = None,
+        timestamp: datetime | None = None,
+        dedupe_same_day: bool = True,
+    ) -> tuple[int, bool]:
+        """Log worker attendance. Returns (row_id, is_new_entry)."""
+        dt = timestamp or datetime.now()
+        iso_ts = dt.strftime("%Y-%m-%d %H:%M:%S")
+        date_str = dt.strftime("%Y-%m-%d")
+        time_str = dt.strftime("%H:%M:%S")
+
+        with self._connect() as conn:
+            if dedupe_same_day and worker_code != "UNKNOWN":
+                existing = conn.execute(
+                    "SELECT id FROM attendance_logs WHERE worker_code = ? AND date = ? LIMIT 1",
+                    (worker_code, date_str),
+                ).fetchone()
+                if existing:
+                    return int(existing["id"]), False
+
+            cur = conn.execute(
+                """
+                INSERT INTO attendance_logs (
+                    worker_code, worker_name, department, timestamp, date, time,
+                    camera_id, zone, confidence, ppe_status, snapshot_image
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    worker_code,
+                    worker_name,
+                    department,
+                    iso_ts,
+                    date_str,
+                    time_str,
+                    camera_id,
+                    zone,
+                    round(float(confidence), 4),
+                    ppe_status,
+                    snapshot_image,
+                ),
+            )
+            return int(cur.lastrowid), True
+
+    def get_attendance_logs(
+        self,
+        limit: int = 100,
+        date_filter: str | None = None,
+        department: str | None = None,
+    ) -> list[dict[str, Any]]:
+        """Query attendance logs with optional date and department filters."""
+        clauses: list[str] = []
+        params: list[Any] = []
+        if date_filter:
+            clauses.append("date = ?")
+            params.append(date_filter)
+        if department:
+            clauses.append("department = ?")
+            params.append(department)
+
+        where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        sql = f"""
+            SELECT id, worker_code, worker_name, department, timestamp, date, time,
+                   camera_id, zone, confidence, ppe_status, snapshot_image
+            FROM attendance_logs
+            {where_sql}
+            ORDER BY id DESC
+            LIMIT ?
+        """
+        params.append(limit)
+        with self._connect() as conn:
+            rows = conn.execute(sql, params).fetchall()
+            return [dict(r) for r in rows]
+
+    # --- Hardware Devices & Trigger Events ---
+
+    def add_hardware_device(
+        self,
+        name: str,
+        device_type: str,
+        endpoint: str,
+        camera_id: str = "CAM-01",
+        zone: str = "Main Workshop",
+        trigger_on_violation: bool = True,
+        trigger_on_compliant: bool = False,
+    ) -> int:
+        """Register a camera, edge controller, relay, or access gate device."""
+        with self._connect() as conn:
+            cur = conn.execute(
+                """
+                INSERT INTO hardware_devices (
+                    name, device_type, endpoint, camera_id, zone,
+                    trigger_on_violation, trigger_on_compliant
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    name,
+                    device_type,
+                    endpoint,
+                    camera_id,
+                    zone,
+                    1 if trigger_on_violation else 0,
+                    1 if trigger_on_compliant else 0,
+                ),
+            )
+            return int(cur.lastrowid)
+
+    def get_hardware_devices(self) -> list[dict[str, Any]]:
+        """List all configured hardware devices."""
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT id, name, device_type, endpoint, camera_id, zone,
+                       trigger_on_violation, trigger_on_compliant, status, last_checked
+                FROM hardware_devices
+                ORDER BY id DESC
+                """
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def update_hardware_status(self, device_id: int, status: str) -> bool:
+        """Update hardware device connectivity status."""
+        now_ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        with self._connect() as conn:
+            cur = conn.execute(
+                "UPDATE hardware_devices SET status = ?, last_checked = ? WHERE id = ?",
+                (status, now_ts, device_id),
+            )
+            return cur.rowcount > 0
+
+    def delete_hardware_device(self, device_id: int) -> bool:
+        """Remove a hardware device."""
+        with self._connect() as conn:
+            cur = conn.execute("DELETE FROM hardware_devices WHERE id = ?", (device_id,))
+            return cur.rowcount > 0
+
+    def log_hardware_event(
+        self,
+        device_id: int,
+        device_name: str,
+        event_type: str,
+        payload: str,
+        response_status: str,
+    ) -> int:
+        """Record a hardware ping or trigger event."""
+        now_ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        with self._connect() as conn:
+            cur = conn.execute(
+                """
+                INSERT INTO hardware_events (
+                    device_id, device_name, event_type, payload, response_status, timestamp
+                ) VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (device_id, device_name, event_type, payload, response_status, now_ts),
+            )
+            return int(cur.lastrowid)
+
+    def get_hardware_events(self, limit: int = 30) -> list[dict[str, Any]]:
+        """Fetch recent hardware trigger/ping events."""
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT id, device_id, device_name, event_type, payload, response_status, timestamp
+                FROM hardware_events
+                ORDER BY id DESC
+                LIMIT ?
+                """,
+                (limit,),
+            ).fetchall()
+            return [dict(r) for r in rows]
