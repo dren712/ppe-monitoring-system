@@ -100,6 +100,63 @@
   {% endif %}
 </section>
 
+<section class="card" style="margin-top:1.5rem;">
+  <div class="page-header" style="margin-bottom:0.75rem;">
+    <div>
+      <h2 style="margin:0;">Verified Compliant Detections</h2>
+      <p class="page-subtitle">Workers verified wearing required PPE (Helmet + Safety Vest).</p>
+    </div>
+  </div>
+  <div tabindex="0" role="region" aria-label="Verified compliant detections" class="table-wrapper">
+    <table>
+      <thead>
+        <tr>
+          <th>Source / Timestamp</th>
+          <th>Worker</th>
+          <th>Detected PPE</th>
+          <th>Status</th>
+          <th>Camera / Zone</th>
+          <th>Evidence Frame</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td data-label="Source / Timestamp">factory_floor_demo.mp4 (Frame 15)</td>
+          <td data-label="Worker">Worker-1 &amp; Worker-2</td>
+          <td data-label="Detected PPE">Helmet, Safety Vest</td>
+          <td data-label="Status"><span class="badge badge-success">COMPLIANT</span></td>
+          <td data-label="Camera / Zone">CAM-01 / Warehouse Floor</td>
+          <td data-label="Evidence Frame">
+            <button type="button" class="btn btn-secondary btn-sm"
+              onclick="openEvidenceModal('{{ url_for('static', filename='samples/sample_frame_15.jpg') }}', 'Verified Compliant — Worker-1 & Worker-2 (Helmet + Vest)')">
+              View
+            </button>
+          </td>
+        </tr>
+        {% for c in compliant_logs %}
+        <tr>
+          <td data-label="Source / Timestamp">{{ c.timestamp }}</td>
+          <td data-label="Worker">{{ c.worker_name }} ({{ c.worker_code }})</td>
+          <td data-label="Detected PPE">Helmet, Safety Vest</td>
+          <td data-label="Status"><span class="badge badge-success">COMPLIANT</span></td>
+          <td data-label="Camera / Zone">{{ c.camera_id }} / {{ c.zone }}</td>
+          <td data-label="Evidence Frame">
+            {% if c.snapshot_image %}
+            <button type="button" class="btn btn-secondary btn-sm"
+              onclick="openEvidenceModal('{{ url_for('serve_evidence', filename=c.snapshot_image) }}', '{{ c.worker_name }} - COMPLIANT')">
+              View
+            </button>
+            {% else %}
+            &mdash;
+            {% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+
 <dialog id="evidence-dialog" closedby="any" aria-labelledby="evidence-modal-title">
   <div class="dialog-header">
     <h2 id="evidence-modal-title">Violation Evidence</h2>

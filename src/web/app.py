@@ -215,9 +215,15 @@ def create_app(
             date_from=date_from or None,
             date_to=date_to or None,
         )
+        compliant_logs = [
+            row
+            for row in db.get_attendance_logs(limit=50)
+            if row.get("ppe_status") == "COMPLIANT"
+        ]
         return render_template(
             "history.html",
             violations=violations,
+            compliant_logs=compliant_logs,
             filters={
                 "type": v_type,
                 "status": status,
