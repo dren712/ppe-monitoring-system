@@ -12,6 +12,7 @@ outputs/reports/*
 outputs/uploads/*
 !outputs/uploads/.gitkeep
 weights/*.pt
+*.pt
 !weights/README.md
 runs/
 .pytest_cache/

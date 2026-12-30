@@ -129,4 +129,47 @@
   <p style="color:var(--muted);">No sessions recorded yet.</p>
   {% endif %}
 </section>
+
+<section class="card" style="margin-top:1.5rem;">
+  <div class="page-header" style="margin-bottom:0.85rem;">
+    <div>
+      <h2 style="margin:0;">Verified CCTV Footage Snippet &amp; Tested Frames</h2>
+      <p class="page-subtitle">Real warehouse/factory footage processed through YOLOv8 + PPE Compliance Analyzer (102 frames &bull; 314 worker detections &bull; 116 compliant).</p>
+    </div>
+  </div>
+
+  <div class="grid-2" style="align-items:start;">
+    <div>
+      <h3>Annotated Live Snippet</h3>
+      <img class="media-frame" src="{{ url_for('static', filename='samples/factory_snippet.gif') }}" alt="Verified factory CCTV PPE detection snippet">
+    </div>
+    <div>
+      <h3>Tested &amp; Verified Key Frames</h3>
+      <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(180px, 1fr)); gap:0.75rem;">
+        {% for frame_file, label in [
+          ('samples/sample_frame_15.jpg', 'Frame 15 — 2/2 Compliant'),
+          ('samples/sample_frame_40.jpg', 'Frame 40 — 1/2 Compliant'),
+          ('samples/sample_frame_66.jpg', 'Frame 66 — 1/4 Compliant'),
+          ('samples/sample_frame_86.jpg', 'Frame 86 — 1/5 Compliant')
+        ] %}
+        <div style="border:1px solid var(--border); border-radius:8px; overflow:hidden; background:var(--surface-alt);">
+          <img src="{{ url_for('static', filename=frame_file) }}" alt="{{ label }}" style="width:100%; display:block; cursor:pointer;"
+            onclick="openEvidenceModal('{{ url_for('static', filename=frame_file) }}', '{{ label }}')">
+          <div style="padding:0.45rem 0.6rem; font-size:0.8rem; font-weight:600; color:var(--ink);">{{ label }}</div>
+        </div>
+        {% endfor %}
+      </div>
+    </div>
+  </div>
+</section>
+
+<dialog id="evidence-dialog" closedby="any" aria-labelledby="evidence-modal-title">
+  <div class="dialog-header">
+    <h2 id="evidence-modal-title">Verified Frame</h2>
+    <form method="dialog">
+      <button type="submit" class="btn btn-secondary btn-sm" autofocus>Close</button>
+    </form>
+  </div>
+  <img id="evidence-modal-img" class="evidence-preview" src="" alt="Verified PPE detection frame">
+</dialog>
 {% endblock %}

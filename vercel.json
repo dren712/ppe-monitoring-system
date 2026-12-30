@@ -6,7 +6,7 @@
       "src": "api/index.py",
       "use": "@vercel/python",
       "config": {
-        "excludeFiles": "{.venv/**,datasets/**,weights/**,notebooks/**,tests/**,outputs/**}"
+        "excludeFiles": "{.venv/**,datasets/**,weights/**,notebooks/**,tests/**,outputs/**,*.pt}"
       }
     }
   ],
