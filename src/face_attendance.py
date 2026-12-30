@@ -27,22 +27,42 @@ class FaceMatch:
     is_known: bool
 
 
+def resize_max_dim(frame: np.ndarray, max_dim: int = 960) -> np.ndarray:
+    """Downscale large frames to speed up face + PPE inference without hurting accuracy."""
+    if frame is None or frame.size == 0:
+        return frame
+    h, w = frame.shape[:2]
+    longest = max(h, w)
+    if longest <= max_dim:
+        return frame
+    scale = max_dim / float(longest)
+    new_w, new_h = max(1, int(w * scale)), max(1, int(h * scale))
+    if cv2 is not None:
+        return cv2.resize(frame, (new_w, new_h), interpolation=cv2.INTER_AREA)
+    rgb = frame[:, :, ::-1].astype(np.uint8)
+    resized = Image.fromarray(rgb, mode="RGB").resize((new_w, new_h), Image.Resampling.BILINEAR)
+    return np.array(resized)[:, :, ::-1].copy()
+
+
 class FaceAttendanceEngine:
     """Detects faces in frames and matches them against registered worker profiles."""
 
-    def __init__(self, match_threshold: float = 0.72) -> None:
+    def __init__(self, match_threshold: float = 0.68) -> None:
         self.match_threshold = match_threshold
-        self._cascade = None
+        self._cascades: list[Any] = []
         if cv2 is not None:
             cascade_cls = getattr(cv2, "CascadeClassifier", None) or getattr(
                 getattr(cv2, "objdetect", None), "CascadeClassifier", None
             )
             data_mod = getattr(cv2, "data", None)
             if cascade_cls is not None and data_mod is not None:
-                cascade_path = data_mod.haarcascades + "haarcascade_frontalface_default.xml"
-                clf = cascade_cls(cascade_path)
-                if not clf.empty():
-                    self._cascade = clf
+                for xml_name in (
+                    "haarcascade_frontalface_default.xml",
+                    "haarcascade_frontalface_alt2.xml",
+                ):
+                    clf = cascade_cls(data_mod.haarcascades + xml_name)
+                    if not clf.empty():
+                        self._cascades.append(clf)
 
     def detect_faces(self, frame: np.ndarray) -> list[tuple[int, int, int, int]]:
         """Return list of (x1, y1, x2, y2) face bounding boxes."""
@@ -50,25 +70,29 @@ class FaceAttendanceEngine:
             return []
         h_img, w_img = frame.shape[:2]
 
-        if cv2 is not None and self._cascade is not None:
+        if cv2 is not None and self._cascades:
             gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-            gray = cv2.equalizeHist(gray)
-            faces = self._cascade.detectMultiScale(
-                gray,
-                scaleFactor=1.15,
-                minNeighbors=5,
-                minSize=(40, 40),
-            )
-            boxes = [
-                (int(x), int(y), int(x + w), int(y + h))
-                for (x, y, w, h) in faces
-            ]
-            if boxes:
-                return boxes
+            clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
+            gray = clahe.apply(gray)
+            for clf in self._cascades:
+                faces = clf.detectMultiScale(
+                    gray,
+                    scaleFactor=1.12,
+                    minNeighbors=4,
+                    minSize=(36, 36),
+                )
+                if len(faces) > 0:
+                    # Sort largest face first
+                    boxes = [
+                        (int(x), int(y), int(x + w), int(y + h))
+                        for (x, y, w, h) in faces
+                    ]
+                    boxes.sort(key=lambda b: (b[2] - b[0]) * (b[3] - b[1]), reverse=True)
+                    return boxes
 
         # Fallback: upper-center subject crop when no frontal Haar face is found
-        cx1, cy1 = int(w_img * 0.30), int(h_img * 0.12)
-        cx2, cy2 = int(w_img * 0.70), int(h_img * 0.55)
+        cx1, cy1 = int(w_img * 0.28), int(h_img * 0.12)
+        cx2, cy2 = int(w_img * 0.72), int(h_img * 0.58)
         if cx2 > cx1 and cy2 > cy1:
             return [(cx1, cy1, cx2, cy2)]
         return []
@@ -76,38 +100,44 @@ class FaceAttendanceEngine:
     def extract_signature(
         self, frame: np.ndarray, bbox: tuple[int, int, int, int]
     ) -> list[float]:
-        """Extract a normalized 128-dim appearance + histogram vector for a face crop."""
+        """Extract a lighting-normalized 288-dim face descriptor (histogram + 16x16 patch)."""
         h_img, w_img = frame.shape[:2]
         x1, y1, x2, y2 = bbox
         x1, y1 = max(0, x1), max(0, y1)
         x2, y2 = min(w_img, x2), min(h_img, y2)
         crop = frame[y1:y2, x1:x2]
         if crop.size == 0:
-            return [0.0] * 128
+            return [0.0] * 288
 
         if cv2 is not None:
             gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
-            patch = cv2.resize(gray, (8, 8)).astype(np.float32).flatten()
+            clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(4, 4))
+            gray = clahe.apply(gray)
+            patch = cv2.resize(gray, (16, 16), interpolation=cv2.INTER_AREA).astype(np.float32).flatten()
         else:
             rgb = crop[:, :, ::-1].astype(np.uint8)
             pil_gray = Image.fromarray(rgb, mode="RGB").convert("L")
             gray = np.array(pil_gray)
-            patch = np.array(pil_gray.resize((8, 8)), dtype=np.float32).flatten()
+            patch = np.array(
+                pil_gray.resize((16, 16), Image.Resampling.BILINEAR), dtype=np.float32
+            ).flatten()
 
-        # 64-bin normalized intensity histogram + 64 normalized patch values
-        hist, _ = np.histogram(gray, bins=64, range=(0, 256))
-        hist = hist.astype(np.float32)
-        hist_norm = np.linalg.norm(hist)
-        if hist_norm > 0:
-            hist /= hist_norm
-
-        patch_norm = np.linalg.norm(patch)
-        if patch_norm > 0:
+        # Zero-mean unit-norm 16x16 spatial patch (robust to global brightness shifts)
+        patch = patch - float(np.mean(patch))
+        patch_norm = float(np.linalg.norm(patch))
+        if patch_norm > 1e-6:
             patch /= patch_norm
 
-        vec = np.concatenate([hist, patch])
-        total_norm = np.linalg.norm(vec)
-        if total_norm > 0:
+        # 32-bin normalized intensity histogram
+        hist, _ = np.histogram(gray, bins=32, range=(0, 256))
+        hist = hist.astype(np.float32)
+        hist_norm = float(np.linalg.norm(hist))
+        if hist_norm > 1e-6:
+            hist /= hist_norm
+
+        vec = np.concatenate([patch * 0.75, hist * 0.25])
+        total_norm = float(np.linalg.norm(vec))
+        if total_norm > 1e-6:
             vec /= total_norm
         return [round(float(v), 5) for v in vec]
 
@@ -124,7 +154,7 @@ class FaceAttendanceEngine:
             return None, 0.0
 
         query = np.array(signature, dtype=np.float32)
-        q_norm = np.linalg.norm(query)
+        q_norm = float(np.linalg.norm(query))
         if q_norm == 0:
             return None, 0.0
         query /= q_norm
@@ -142,7 +172,7 @@ class FaceAttendanceEngine:
                 continue
             if ref.shape != query.shape:
                 continue
-            r_norm = np.linalg.norm(ref)
+            r_norm = float(np.linalg.norm(ref))
             if r_norm == 0:
                 continue
             score = float(np.dot(query, ref / r_norm))

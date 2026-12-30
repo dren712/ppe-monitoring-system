@@ -31,7 +31,7 @@ from src.config import load_config
 from src.compliance import ComplianceAnalyzer
 from src.database import Database
 from src.detector import PPEDetector, draw_detections
-from src.face_attendance import FaceAttendanceEngine, draw_face_boxes
+from src.face_attendance import FaceAttendanceEngine, draw_face_boxes, resize_max_dim
 from src.hardware import HardwareManager
 from src.reports import ReportGenerator
 from src.video_processor import VideoProcessor
@@ -362,6 +362,18 @@ def create_app(
 
     # --- Face Detection & Worker Attendance ---
 
+    def _decode_bgr_input(file: Any, snapshot_b64: str) -> np.ndarray | None:
+        if file and getattr(file, "filename", ""):
+            rgb = np.array(Image.open(file.stream).convert("RGB"))
+        elif snapshot_b64.startswith("data:image"):
+            _, b64_data = snapshot_b64.split(",", 1)
+            raw_bytes = base64.b64decode(b64_data)
+            rgb = np.array(Image.open(io.BytesIO(raw_bytes)).convert("RGB"))
+        else:
+            return None
+        bgr = rgb[:, :, ::-1].copy()
+        return resize_max_dim(bgr, max_dim=960)
+
     @app.get("/attendance")
     def attendance_page() -> str:
         workers = db.get_registered_workers()
@@ -372,12 +384,14 @@ def create_app(
             date_filter=date_filter or None,
             department=dept_filter or None,
         )
+        notice = state.pop("attendance_notice", None)
         return render_template(
             "attendance.html",
             active_page="attendance",
             workers=workers,
             logs=logs,
             filters={"date": date_filter, "department": dept_filter},
+            notice=notice,
         )
 
     @app.post("/attendance/register")
@@ -386,18 +400,23 @@ def create_app(
         name = request.form.get("name", "").strip()
         department = request.form.get("department", "Operations").strip() or "Operations"
         file = request.files.get("photo")
+        snapshot_b64 = request.form.get("snapshot_data", "").strip()
 
-        if not worker_code or not name or not file or not file.filename:
+        bgr = _decode_bgr_input(file, snapshot_b64)
+        if not worker_code or not name or bgr is None:
+            state["attendance_notice"] = {
+                "kind": "danger",
+                "message": "Please provide worker code, full name, and a face photo or webcam capture.",
+            }
             return redirect(url_for("attendance_page"))
 
         ev_dir = Path(storage.get("evidence_dir", "outputs/evidence"))
         ev_dir.mkdir(parents=True, exist_ok=True)
         fname = f"worker_{secure_filename(worker_code)}_{datetime.now().strftime('%Y%m%d%H%M%S')}.jpg"
         save_path = ev_dir / fname
-
-        rgb = np.array(Image.open(file.stream).convert("RGB"))
-        Image.fromarray(rgb, mode="RGB").save(save_path, format="JPEG")
-        bgr = rgb[:, :, ::-1].copy()
+        Image.fromarray(bgr[:, :, ::-1].astype(np.uint8), mode="RGB").save(
+            save_path, format="JPEG", quality=90
+        )
 
         boxes = face_engine.detect_faces(bgr)
         sig_json = None
@@ -412,6 +431,13 @@ def create_app(
             photo_filename=fname,
             face_signature=sig_json,
         )
+        state["attendance_notice"] = {
+            "kind": "success",
+            "message": f"Registered {name} ({worker_code}) — Face signature enrolled.",
+            "snapshot": fname,
+        }
+        if request.accept_mimetypes.best == "application/json" or snapshot_b64:
+            return jsonify({"registered": worker_code, "name": name, "photo": fname})
         return redirect(url_for("attendance_page"))
 
     @app.post("/attendance/checkin")
@@ -421,28 +447,37 @@ def create_app(
         camera_id = request.form.get("camera_id", "CAM-GATE").strip() or "CAM-GATE"
         zone = request.form.get("zone", "Main Gate").strip() or "Main Gate"
 
-        if file and file.filename:
-            rgb = np.array(Image.open(file.stream).convert("RGB"))
-        elif snapshot_b64.startswith("data:image"):
-            header, b64_data = snapshot_b64.split(",", 1)
-            raw_bytes = base64.b64decode(b64_data)
-            rgb = np.array(Image.open(io.BytesIO(raw_bytes)).convert("RGB"))
-        else:
+        bgr = _decode_bgr_input(file, snapshot_b64)
+        if bgr is None:
+            state["attendance_notice"] = {
+                "kind": "danger",
+                "message": "Please upload a photo or capture from webcam to check in.",
+            }
             return redirect(url_for("attendance_page"))
 
-        bgr = rgb[:, :, ::-1].copy()
         workers = db.get_registered_workers()
         matches = face_engine.identify_in_frame(bgr, workers)
 
-        # Also run PPE compliance check on the same check-in frame
+        # Run PPE compliance check on the same check-in frame
         processor = get_processor()
         detections = processor.detector.detect(bgr)
-        analyzer = ComplianceAnalyzer(
-            required_ppe=cfg.get("compliance", {}).get("required_ppe", ["helmet", "vest"])
-        )
+        required_ppe = cfg.get("compliance", {}).get("required_ppe", ["helmet", "vest"])
+        analyzer = ComplianceAnalyzer(required_ppe=required_ppe)
         worker_results = analyzer.analyze(detections)
-        all_compliant = bool(worker_results) and all(w.is_compliant for w in worker_results)
-        ppe_status = "COMPLIANT" if (all_compliant or not worker_results) else "VIOLATION"
+
+        if worker_results:
+            ppe_status = (
+                "COMPLIANT"
+                if all(w.is_compliant for w in worker_results)
+                else "VIOLATION"
+            )
+        else:
+            detected_labels = {d.label for d in detections}
+            ppe_status = (
+                "COMPLIANT"
+                if all(req in detected_labels for req in required_ppe)
+                else "VIOLATION"
+            )
 
         annotated = draw_detections(bgr, worker_results, detections)
         annotated = draw_face_boxes(annotated, matches)
@@ -451,12 +486,12 @@ def create_app(
         ev_dir.mkdir(parents=True, exist_ok=True)
         snap_name = f"att_{datetime.now().strftime('%Y%m%d_%H%M%S_%f')}.jpg"
         Image.fromarray(annotated[:, :, ::-1].astype(np.uint8), mode="RGB").save(
-            ev_dir / snap_name, format="JPEG"
+            ev_dir / snap_name, format="JPEG", quality=90
         )
 
         logged_entries = []
         for m in matches:
-            row_id, is_new = db.log_attendance(
+            row_id, _ = db.log_attendance(
                 worker_code=m.worker_code,
                 worker_name=m.worker_name,
                 department=m.department,
@@ -477,15 +512,38 @@ def create_app(
                 }
             )
 
+        hw_actions: list[dict[str, Any]] = []
         if ppe_status == "VIOLATION":
-            hardware_mgr.dispatch_event("violation", camera_id, {"snapshot": snap_name})
+            hw_actions = hardware_mgr.dispatch_event(
+                "violation", camera_id, {"snapshot": snap_name}
+            )
         elif any(m.is_known for m in matches):
-            hardware_mgr.dispatch_event(
+            hw_actions = hardware_mgr.dispatch_event(
                 "compliant", camera_id, {"worker": matches[0].worker_code}
             )
 
+        primary = logged_entries[0] if logged_entries else None
+        if primary:
+            conf_pct = round(primary["confidence"] * 100, 1)
+            hw_note = f" • Triggered {len(hw_actions)} hardware device(s)" if hw_actions else ""
+            state["attendance_notice"] = {
+                "kind": "success" if ppe_status == "COMPLIANT" else "danger",
+                "message": (
+                    f"Check-in: {primary['worker_name']} ({primary['worker_code']}, "
+                    f"{conf_pct}% match) • PPE: {ppe_status}{hw_note}"
+                ),
+                "snapshot": snap_name,
+            }
+
         if request.accept_mimetypes.best == "application/json" or snapshot_b64:
-            return jsonify({"checked_in": logged_entries, "ppe_status": ppe_status})
+            return jsonify(
+                {
+                    "checked_in": logged_entries,
+                    "ppe_status": ppe_status,
+                    "snapshot": snap_name,
+                    "hardware_triggered": len(hw_actions),
+                }
+            )
         return redirect(url_for("attendance_page"))
 
     @app.delete("/api/workers/<int:worker_id>")

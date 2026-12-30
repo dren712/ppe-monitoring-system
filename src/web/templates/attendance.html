@@ -5,14 +5,26 @@
 <div class="page-header">
   <div>
     <h1>Face Detection &amp; Worker Attendance</h1>
-    <p class="page-subtitle">Register worker faces, run live webcam or photo check-in with PPE verification, and review attendance logs.</p>
+    <p class="page-subtitle">Enroll worker faces via photo or webcam, run instant Face + PPE check-in, and review attendance logs.</p>
   </div>
 </div>
+
+{% if notice %}
+<div class="alert {% if notice.kind == 'success' %}alert-success{% else %}alert-danger{% endif %}" role="status" style="display:flex; align-items:center; justify-content:space-between; gap:1rem; flex-wrap:wrap;">
+  <span>{{ notice.message }}</span>
+  {% if notice.snapshot %}
+  <button type="button" class="btn btn-secondary btn-sm"
+    onclick="openEvidenceModal('{{ url_for('serve_evidence', filename=notice.snapshot) }}', '{{ notice.message }}')">
+    View Annotated Frame
+  </button>
+  {% endif %}
+</div>
+{% endif %}
 
 <div class="grid-2">
   <section class="card">
     <h2>Register Worker Face</h2>
-    <form class="form-grid" method="post" action="{{ url_for('register_worker_route') }}" enctype="multipart/form-data">
+    <form id="reg-form" class="form-grid" method="post" action="{{ url_for('register_worker_route') }}" enctype="multipart/form-data">
       <div class="form-row">
         <div class="form-group">
           <label for="worker_code">Employee / Worker Code</label>
@@ -29,41 +41,48 @@
           <input id="department" name="department" type="text" value="Assembly Bay">
         </div>
         <div class="form-group">
-          <label for="reg-photo">Reference Face Photo</label>
-          <input id="reg-photo" name="photo" type="file" accept="image/*" required>
+          <label for="reg-photo">Reference Face Photo (or use webcam)</label>
+          <input id="reg-photo" name="photo" type="file" accept="image/*" onchange="previewFile(this, 'reg-preview')">
         </div>
       </div>
-      <div>
-        <button type="submit" class="btn btn-primary">Register Worker</button>
+      <img id="reg-preview" alt="Registration face preview" style="display:none; max-block-size:140px; border-radius:8px; object-fit:cover;">
+      <video id="reg-webcam" class="media-frame" autoplay playsinline style="display:none; max-block-size:200px;"></video>
+
+      <div class="action-group">
+        <button type="submit" class="btn btn-primary">Register (Photo)</button>
+        <button type="button" class="btn btn-secondary" onclick="toggleWebcam('reg')">Use Webcam</button>
+        <button type="button" id="reg-capture-btn" class="btn btn-primary" style="display:none;" onclick="captureRegister()">Capture &amp; Enroll</button>
       </div>
     </form>
   </section>
 
   <section class="card">
     <h2>Face + PPE Check-In</h2>
-    <form class="form-grid" method="post" action="{{ url_for('attendance_checkin') }}" enctype="multipart/form-data">
+    <form id="checkin-form" class="form-grid" method="post" action="{{ url_for('attendance_checkin') }}" enctype="multipart/form-data">
       <div class="form-row">
         <div class="form-group">
-          <label for="checkin-photo">Upload Check-In Photo</label>
-          <input id="checkin-photo" name="photo" type="file" accept="image/*" required>
+          <label for="checkin-photo">Check-In Photo (or use webcam)</label>
+          <input id="checkin-photo" name="photo" type="file" accept="image/*" onchange="previewFile(this, 'chk-preview')">
         </div>
         <div class="form-group">
           <label for="camera_id">Gate / Camera ID</label>
           <input id="camera_id" name="camera_id" type="text" value="CAM-GATE">
         </div>
       </div>
-      <div style="display:flex; gap:0.5rem; flex-wrap:wrap;">
-        <button type="submit" class="btn btn-primary">Check In (Photo)</button>
-        <button type="button" class="btn btn-secondary" onclick="startWebcamCheckin()">Use Browser Webcam</button>
-        <button type="button" id="capture-btn" class="btn btn-primary" style="display:none;" onclick="captureAndCheckin()">Capture &amp; Verify</button>
+      <img id="chk-preview" alt="Check-in photo preview" style="display:none; max-block-size:140px; border-radius:8px; object-fit:cover;">
+      <video id="chk-webcam" class="media-frame" autoplay playsinline style="display:none; max-block-size:200px;"></video>
+
+      <div class="action-group">
+        <button id="chk-submit-btn" type="submit" class="btn btn-primary">Check In (Photo)</button>
+        <button type="button" class="btn btn-secondary" onclick="toggleWebcam('chk')">Use Webcam</button>
+        <button type="button" id="chk-capture-btn" class="btn btn-primary" style="display:none;" onclick="captureCheckin()">Capture &amp; Verify</button>
       </div>
+      <span id="chk-status" style="font-size:0.88rem; color:var(--muted); display:none;">Detecting face &amp; PPE compliance&hellip;</span>
     </form>
-    <div style="margin-top:0.75rem;">
-      <video id="att-webcam" class="media-frame" autoplay playsinline style="display:none; max-block-size:240px;"></video>
-      <canvas id="att-canvas" style="display:none;"></canvas>
-    </div>
   </section>
 </div>
+
+<canvas id="shared-canvas" style="display:none;"></canvas>
 
 <section class="card" style="margin-bottom:1.25rem;">
   <h2>Registered Workers ({{ workers | length }})</h2>
@@ -72,6 +91,7 @@
     <table>
       <thead>
         <tr>
+          <th>Photo</th>
           <th>Code</th>
           <th>Name</th>
           <th>Department</th>
@@ -82,6 +102,13 @@
       <tbody>
         {% for w in workers %}
         <tr>
+          <td data-label="Photo">
+            {% if w.photo_filename %}
+            <img src="{{ url_for('serve_evidence', filename=w.photo_filename) }}" alt="{{ w.name }}" style="inline-size:40px; block-size:40px; border-radius:50%; object-fit:cover; border:1px solid var(--border);">
+            {% else %}
+            <span class="badge badge-info">N/A</span>
+            {% endif %}
+          </td>
           <td data-label="Code"><strong>{{ w.worker_code }}</strong></td>
           <td data-label="Name">{{ w.name }}</td>
           <td data-label="Department">{{ w.department }}</td>
@@ -106,7 +133,14 @@
 </section>
 
 <section class="card">
-  <h2>Attendance Logs</h2>
+  <div class="page-header" style="margin-bottom:0.85rem;">
+    <h2 style="margin:0;">Attendance Logs</h2>
+    <form class="form-row" method="get" action="{{ url_for('attendance_page') }}" style="gap:0.5rem;">
+      <input name="date" type="date" value="{{ filters.date }}" aria-label="Filter by date" style="padding:0.4rem 0.6rem; border:1px solid var(--border); border-radius:6px;">
+      <input name="department" type="text" value="{{ filters.department }}" placeholder="Department" aria-label="Filter by department" style="padding:0.4rem 0.6rem; border:1px solid var(--border); border-radius:6px;">
+      <button type="submit" class="btn btn-secondary btn-sm">Filter</button>
+    </form>
+  </div>
   {% if logs %}
   <div tabindex="0" role="region" aria-label="Attendance logs" class="table-wrapper">
     <table>
@@ -167,42 +201,87 @@
 
 {% block scripts %}
 <script>
-let webcamStream = null;
+const activeStreams = {};
 
-async function startWebcamCheckin() {
-  const video = document.getElementById("att-webcam");
-  const btn = document.getElementById("capture-btn");
+function previewFile(input, imgId) {
+  const img = document.getElementById(imgId);
+  if (input.files && input.files[0]) {
+    img.src = URL.createObjectURL(input.files[0]);
+    img.style.display = "block";
+  } else {
+    img.style.display = "none";
+  }
+}
+
+async function toggleWebcam(prefix) {
+  const video = document.getElementById(`${prefix}-webcam`);
+  const capBtn = document.getElementById(`${prefix}-capture-btn`);
+  if (activeStreams[prefix]) {
+    activeStreams[prefix].getTracks().forEach(t => t.stop());
+    delete activeStreams[prefix];
+    video.style.display = "none";
+    capBtn.style.display = "none";
+    return;
+  }
   try {
-    webcamStream = await navigator.mediaDevices.getUserMedia({ video: true });
-    video.srcObject = webcamStream;
+    const stream = await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480 } });
+    activeStreams[prefix] = stream;
+    video.srcObject = stream;
     video.style.display = "block";
-    btn.style.display = "inline-flex";
+    capBtn.style.display = "inline-flex";
   } catch (err) {
     alert("Could not access browser webcam: " + err.message);
   }
 }
 
-async function captureAndCheckin() {
-  const video = document.getElementById("att-webcam");
-  const canvas = document.getElementById("att-canvas");
+function snapVideo(prefix) {
+  const video = document.getElementById(`${prefix}-webcam`);
+  const canvas = document.getElementById("shared-canvas");
   canvas.width = video.videoWidth || 640;
   canvas.height = video.videoHeight || 480;
   canvas.getContext("2d").drawImage(video, 0, 0, canvas.width, canvas.height);
-  const dataUrl = canvas.toDataURL("image/jpeg", 0.9);
+  return canvas.toDataURL("image/jpeg", 0.9);
+}
 
-  const formData = new FormData();
-  formData.append("snapshot_data", dataUrl);
-  formData.append("camera_id", document.getElementById("camera_id").value || "CAM-GATE");
+async function captureRegister() {
+  const code = document.getElementById("worker_code").value.trim();
+  const name = document.getElementById("name").value.trim();
+  const dept = document.getElementById("department").value.trim() || "Operations";
+  if (!code || !name) {
+    alert("Enter Employee Code and Full Name first.");
+    return;
+  }
+  const fd = new FormData();
+  fd.append("worker_code", code);
+  fd.append("name", name);
+  fd.append("department", dept);
+  fd.append("snapshot_data", snapVideo("reg"));
 
-  const res = await fetch("{{ url_for('attendance_checkin') }}", {
-    method: "POST",
-    body: formData
-  });
+  const res = await fetch("{{ url_for('register_worker_route') }}", { method: "POST", body: fd });
   if (res.ok) {
-    if (webcamStream) webcamStream.getTracks().forEach(t => t.stop());
+    if (activeStreams.reg) activeStreams.reg.getTracks().forEach(t => t.stop());
     window.location.reload();
   }
 }
+
+async function captureCheckin() {
+  const status = document.getElementById("chk-status");
+  if (status) status.style.display = "inline";
+  const fd = new FormData();
+  fd.append("snapshot_data", snapVideo("chk"));
+  fd.append("camera_id", document.getElementById("camera_id").value || "CAM-GATE");
+
+  const res = await fetch("{{ url_for('attendance_checkin') }}", { method: "POST", body: fd });
+  if (res.ok) {
+    if (activeStreams.chk) activeStreams.chk.getTracks().forEach(t => t.stop());
+    window.location.reload();
+  }
+}
+
+document.getElementById("checkin-form")?.addEventListener("submit", () => {
+  const status = document.getElementById("chk-status");
+  if (status) status.style.display = "inline";
+});
 
 async function deleteWorker(id) {
   if (!confirm("Remove this registered worker?")) return;
